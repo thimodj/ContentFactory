@@ -1,0 +1,32 @@
+{
+  "name": "00 · Toolbox budgetcheck",
+  "nodes": [
+    {
+      "parameters": {},
+      "name": "Handmatig starten",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "http://host.docker.internal:8787/budget",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {"parameters": [{"name": "X-Agent", "value": "ceo"}]},
+        "options": {}
+      },
+      "name": "Budget opvragen",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [260, 0],
+      "credentials": {"httpHeaderAuth": "{{CRED:Toolbox agents}}"}
+    }
+  ],
+  "connections": {
+    "Handmatig starten": {"main": [[{"node": "Budget opvragen", "type": "main", "index": 0}]]}
+  },
+  "settings": {"executionOrder": "v1"}
+}

@@ -1,0 +1,19 @@
+# Python
+.venv*/
+*.egg-info/
+build/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Lokale data, media en database (nooit in git)
+data/
+
+# Secrets — nooit committen (secrets staan in Windows Credential Manager)
+.env
+.env.*
+*.key
+*.pem
+credentials*.json
+client_secret*.json
+token*.json

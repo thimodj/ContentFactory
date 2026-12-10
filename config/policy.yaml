@@ -1,0 +1,76 @@
+# ─────────────────────────────────────────────────────────────────────────────
+#  PRODUCTIEBELEID — alleen de eigenaar wijzigt dit bestand (via git-commit).
+#  Agents lezen dit bestand, maar de code heeft GEEN schrijffunctie ervoor.
+#  Wijzigingen worden direct actief: de Budget Guard laadt het bij elke reservering.
+#  Noodstop zonder dit bestand te wijzigen:  python -m factory stop
+# ─────────────────────────────────────────────────────────────────────────────
+version: 1
+
+# Kill-switch. false = géén enkele betaalde aanroep mogelijk (gratis/mock wel).
+production_enabled: false   # weer dicht na geslaagde kalibratierun 2026-12-10; open zodra n8n-workflows klaar zijn
+
+timezone: Europe/Amsterdam   # dag- en maandgrenzen voor budgetten
+
+fx:
+  usd_to_eur: 0.90           # aanname; handmatig bijwerken
+
+budget:                      # scenario €100/maand (zie docs/plan-v1.md, D)
+  monthly_cap_eur: 100
+  daily_cap_eur: 5.00
+  per_job_cap_eur: 1.50      # max per mastervideo (alle calls samen)
+  per_call_cap_eur: 1.00     # max per losse betaalde aanroep
+  estimate_safety_margin: 1.20   # schattingen ×1,2 bij reserveren
+  reservation_ttl_minutes: 30    # daarna 'expired' (telt mee tot reconciliatie)
+  alert_at_fraction: 0.80        # waarschuwing bij 80% van maandbudget
+
+providers:
+  anthropic:
+    enabled: true
+    paid: true
+    monthly_cap_eur: 15
+    allowed_models: [claude-sonnet-5-5, claude-haiku-5-5]
+  higgsfield:
+    enabled: true            # eigenaar-akkoord 2026-12-10
+    paid: true
+    monthly_cap_eur: 40
+    # Gekozen op prijs/generatie (quotes 2026-12-10, 5 s 9:16): kling4_0 18,75 cr · kling_4_0_flash 7,5 ·
+    # seedance_2_0_mini 5 · nano_banana_3 0,5 · gpt_image_2_6 0,75. Veo 3.1 / Seedance 2.5 > per-call-plafond.
+    allowed_models: [kling4_0, kling_4_0_flash, seedance_2_0_mini, nano_banana_3, gpt_image_2_6]
+    eur_per_credit: 0.036    # Ultra-plan €108/maand ÷ 3000 credits (eigenaar, 2026-12-10)
+  fal:
+    enabled: false
+    paid: true
+    monthly_cap_eur: 40
+    allowed_models: []
+  elevenlabs:
+    enabled: false
+    paid: true
+    monthly_cap_eur: 0
+    allowed_models: []
+  upload_post:
+    enabled: false
+    paid: true               # abonnement; per call €0, maar wel via de gateway
+    monthly_cap_eur: 25
+    allowed_models: [upload]
+  mock:                      # test/dry-run provider, kost niets
+    enabled: true
+    paid: false
+    monthly_cap_eur: 0
+    allowed_models: [mock-model]
+
+production:
+  max_masters_per_day: 1
+  require_human_approval: true   # elke video door eigenaar goedgekeurd vóór publicatie
+  platforms:
+    youtube_shorts:     {enabled: true,  mode: aggregator, max_posts_per_day: 1}
+    tiktok:             {enabled: true,  mode: aggregator, max_posts_per_day: 1}
+    instagram_reels:    {enabled: true,  mode: aggregator, max_posts_per_day: 1}
+    snapchat_spotlight: {enabled: true,  mode: manual,     max_posts_per_day: 1}
+    youtube_long:       {enabled: false, mode: aggregator, max_posts_per_day: 0}
+
+learning:
+  min_videos_per_variant: 10
+  min_days_measured: 7
+  # Alleen deze knoppen mag het systeem zelf bijstellen (binnen grenzen):
+  auto_adjustable: [hook_weights, topic_weights, posting_times, video_length]
+  video_length_seconds: {min: 25, max: 60}

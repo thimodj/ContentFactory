@@ -1,0 +1,50 @@
+# Beslissingenlog (ADR-light)
+
+Elke beslissing: datum, besluit, waarom, wanneer herzien.
+
+## 2026-12-09 — Architectuur goedgekeurd, start lokaal
+- **Besluit:** bouwen volgens `plan-v1.md`, eerst alleen lokaal op de Windows-pc.
+- **Waarom:** eigenaar-besluit; geen vaste hostingkosten in de MVP.
+- **Herzien:** zodra 24/7 publiceren nodig is (fase 3 → VPS).
+
+## 2026-12-09 — n8n is de orchestrator ("het bedrijf")
+- **Besluit (eigenaar):** de agents draaien als workflows in n8n. De Python-factory wordt een lokale toolbox-API die n8n aanroept.
+- **Budgetregels blijven:** dure generatie (Higgsfield/video) kan alleen via de toolbox-API met Budget Guard; n8n krijgt die sleutels niet. Claude-tekst via n8n-Anthropic-node, hard begrensd met een spend limit in de Anthropic Console.
+- **Open:** n8n-installatie — Docker Desktop (toekomstvast) of npm met Node 24 (snel, maar n8n 3.0 stopt met npm).
+
+## 2026-12-09 — Python 3.13 i.p.v. 3.15
+- **Besluit:** projectomgeving op Python 3.13; 3.15-omgeving bewaard als `.venv315`.
+- **Waarom:** `onnxruntime` (nodig voor faster-whisper en Kokoro) heeft nog geen wheel voor 3.15.
+
+## 2026-12-09 — SQLite lokaal, PostgreSQL later
+- **Besluit:** datalaag via SQLAlchemy Core; lokaal SQLite-bestand (`data/factory.db`), later PostgreSQL via `FACTORY_DATABASE_URL`.
+- **Waarom:** Docker en PostgreSQL staan niet op de pc. Een databaseserver installeren voegt nu geen waarde toe. SQLAlchemy Core houdt de overstap klein. De Budget Guard gebruikt op SQLite `BEGIN IMMEDIATE` (schrijflock) en op PostgreSQL `SELECT … FOR UPDATE` op een lock-rij; concurrency is getest.
+- **Herzien:** bij overstap naar VPS of als n8n/meerdere workers tegelijk schrijven.
+
+## 2026-12-09 — Budgetplafonds standaard op €100-scenario
+- **Besluit:** `config/policy.yaml` staat op het €100-scenario en `production_enabled: false`.
+- **Waarom:** eigenaar heeft nog geen budgetscenario gekozen; veiligste standaard.
+- **Herzien:** zodra de eigenaar €100/€200/€300 kiest. Alleen de eigenaar wijzigt policy.
+
+## 2026-12-09 — Geld in micro-euro's (integers)
+- **Besluit:** alle bedragen als integer micro-euro's (1 € = 1.000.000) in de database.
+- **Waarom:** geen afrondingsfouten van floats bij optellen van kleine bedragen.
+
+## 2026-12-09 — Verlopen reserveringen tellen mee
+- **Besluit:** een reservering die niet binnen `reservation_ttl_minutes` is afgerekend wordt `expired` maar telt **mee** als uitgegeven tot handmatige reconciliatie.
+- **Waarom:** als een proces crasht na een betaalde call weten we niet of er kosten waren. Conservatief = veilig.
+
+## 2026-12-10 — Higgsfield: credits omrekenen naar euro via policy
+- **Besluit:** Higgsfield rekent in credits. De Budget Guard blijft in euro's rekenen; de omrekening staat in `providers.higgsfield.eur_per_credit` (alleen eigenaar). Zonder die waarde genereert de adapter niets.
+- **Waarom:** één budget over alle providers heen; abonnementscredits zijn ook geld (abonnementsprijs ÷ credits per maand).
+- **Herzien:** bij wijziging van het Higgsfield-abonnement of de credittoekenning.
+
+## 2026-12-10 — Higgsfield: mislukte jobs tellen mee tot reconciliatie
+- **Besluit:** weigert de CLI vóór het aanmaken van een job (exitcode 4), dan wordt de reservering vrijgegeven. Is er mogelijk een job (mislukt, nsfw, time-out, onbekende fout), dan blijft de reservering staan tot handmatige reconciliatie met `higgsfield account transactions`.
+- **Waarom:** het is niet bekend of Higgsfield credits terugstort bij een mislukte job. Conservatief = veilig.
+- **Herzien:** na de kalibratierun / als het terugstortbeleid bekend is.
+
+## 2026-12-10 — Higgsfield-modellen (keuze gedelegeerd aan Claude)
+- **Besluit:** toegestaan zijn `kling4_0` (hoofdclips), `kling_4_0_flash` (standaard), `seedance_2_0_mini` (goedkope B-roll), `nano_banana_3` (beelden, 2k), `gpt_image_2_6` (beelden met tekst).
+- **Waarom:** de nieuwste generaties binnen het per-call-plafond van €1 (incl. 20% marge ≈ 23 credits). Veo 3.1 (32 cr) en Seedance 2.5 (35 cr) passen niet. Gekozen op prijs en generatie, niet op een eigen kwaliteitsvergelijking.
+- **Herzien:** na de eerste echte video's (kwaliteit per model naast elkaar leggen) of als het per-call-plafond verandert.

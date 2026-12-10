@@ -1,0 +1,71 @@
+# Voortgangslogboek
+
+Live bijgehouden tijdens het bouwen. Nieuwste bovenaan.
+
+## 2026-12-10
+
+### Na herstart
+- ✅ Higgsfield-login door eigenaar (`higgsfield auth login`, OAuth). Werkruimte `a45c6d45-…` geselecteerd (enige, rol owner). CLI meldt plan **ultra**, **3010 credits**.
+- ✅ Docker Desktop gestart door eigenaar (engine 29.10.1).
+- ✅ n8n **3.5.5** draait via `n8n/docker-compose.yml` op http://localhost:5678 (alleen 127.0.0.1), `/healthz` ok. Image vastgepind op tag + digest `sha256:20463bad…`. Data in volume `n8n_data`; encryptiesleutel automatisch aangemaakt in dat volume.
+- ⏳ Eigenaar maakt n8n-owneraccount aan (eerste bezoek aan localhost:5678).
+
+### Higgsfield-adapter (`factory/providers/higgsfield.py`)
+- ✅ Via officiële CLI: `generate cost` (gratis, exacte credits) → Budget Guard → `generate create` → `generate wait`.
+- ✅ Credits → euro via nieuw policyveld `providers.higgsfield.eur_per_credit`; ontbreekt het, dan genereert de adapter niets.
+- ✅ Afrekenen = exact geciteerde credits (niet de schatting met marge).
+- ✅ Bij uitgeschakelde provider / kill-switch / niet-toegestaan model: zelfs geen kostenquote naar Higgsfield.
+- ✅ Fout vóór job (exitcode 4) → reservering vrijgegeven; mislukte/onvoltooide job → reservering blijft staan (conservatief).
+- ✅ 17 tests met nep-CLI (geen echte credits). Totaal 76 tests geslaagd.
+- ℹ️ Live quotes (gratis): Kling 3.0 Turbo 5 s 9:16 = 7,5 cr · Seedance 2.0 Mini = 5 cr · Nano Banana 2 Lite = 1 cr.
+- ⚠️ JSON-vorm van `create`/`wait` is afgeleid uit de CLI, nog niet live gezien → één kalibratierun nodig (±1 credit).
+- ✅ Eigenaar: Ultra-plan €108/maand → `eur_per_credit: 0.036` in policy (Higgsfield blijft uit).
+- ✅ Toolbox-API: `POST /generate/higgsfield/quote` (gratis) en `POST /generate/higgsfield` (betaald, via gateway; resultaat naar `data/jobs/<job>/higgsfield/`). Media alleen uit `data/` of als upload-id. 89 tests geslaagd.
+- ✅ n8n-owneraccount aangemaakt door eigenaar.
+- ✅ API-tokens aangemaakt (Windows Credential Manager). n8n-container bereikt de API via `http://host.docker.internal:8787` terwijl de API alleen op 127.0.0.1 luistert. Live quote via API: Kling 3.0 Turbo 5 s = 7,5 cr = €0,27.
+- ✅ Eigenaar: akkoord kalibratierun, modelkeuze aan Claude. Toegestaan: `kling4_0` (18,75 cr), `kling_4_0_flash` (7,5), `seedance_2_0_mini` (5), `nano_banana_3` (0,5 bij 1k · 0,75 bij 2k), `gpt_image_2_6` (0,75).
+- ✅ Kalibratierun 1 (nano_banana_3, 0,5 cr): job aangemaakt, maar `create --json` geeft een **lijst job-id's** (`["<uuid>"]`) → adapter las dat niet → reservering bleef (conservatief) staan. Opgelost; handmatig afgerekend op €0,018 na controle `account transactions` (exact 0,5 cr).
+- ✅ Kalibratierun 2 via de toolbox-API: quote → Guard → create → wait → automatisch afgerekend (€0,018) → download naar `data/jobs/<job>/higgsfield/`. `wait --json` geeft `status`, `result_url` en `min_result_url` (preview, niet gedownload).
+- ✅ Totaal kalibratie: 1 credit = €0,04. Saldo 3009 credits. Beeld 756×1344 bij 1k; voor 1080×1920 voortaan `resolution: 2k`.
+- ✅ `production_enabled` weer op **false** na de kalibratie. 91 tests geslaagd.
+- ✅ n8n-API-sleutel opgeslagen door eigenaar (2e poging; eerste keer plakte Ctrl+V 1 stuurteken → `secret set` weigert nu invoer < 16 tekens of met stuurtekens).
+- ✅ `scripts/n8n_setup.py` (idempotent): credential **Toolbox agents** (Header Auth, agents-token, alleen bruikbaar naar `host.docker.internal`) + workflows uit `n8n/workflows/*.json`.
+- ✅ Workflow `00 · Toolbox budgetcheck` aangemaakt en uitgevoerd (via `n8n execute` in de container): n8n leest de echte budgetstatus.
+- ℹ️ Workflow handmatig testen vanuit de container: `docker exec -e N8N_RUNNERS_BROKER_PORT=5690 -e N8N_PORT=5691 -e QUEUE_HEALTH_CHECK_PORT=5692 content-factory-n8n-1 n8n execute --id <id>` (anders botst de task-broker-poort met de draaiende n8n).
+- ⏳ Volgende: toolbox-API als vaste dienst (start nu alleen in een Claude-sessie); Anthropic-credential in n8n (eigenaar, met spend limit); workflow 0 CEO-dagstart.
+
+## 2026-12-09
+
+### Stap 3 — n8n-fundament (wacht op herstart)
+- ✅ Eigenaar koos Docker Desktop. WSL2 3.0.5 + Docker Desktop 4.102.0 geïnstalleerd (log: `data/install-docker.log`). **Herstart nodig.**
+- ✅ Toolbox-API (`factory/api.py`): jobs, budget, policy, render, bestanden; agents-token vs approval-token. 59 tests geslaagd.
+- ✅ `n8n/docker-compose.yml` klaargezet (alleen localhost).
+- ✅ Agent-organogram: `docs/n8n-agents.md`.
+- ✅ Higgsfield CLI 1.2.2 (officieel, MIT) geïnstalleerd; `generate cost` geeft exacte credits vooraf → Budget Guard.
+- ⏳ Na herstart: n8n starten, Higgsfield-login door eigenaar, Higgsfield-adapter, eerste n8n-workflows.
+
+### Koerswijziging — n8n wordt het "bedrijf"
+- Eigenaar wil een groep agents in **n8n** die het bedrijf runnen en video's maken.
+- Nieuwe rolverdeling: n8n = CEO + agents + planning + goedkeuring; Python-factory = lokale **toolbox-API** (budget, render, QA, Higgsfield) die de n8n-agents aanroepen.
+- Gevonden: n8n vereist Node 20.19–24.x (pc heeft 26) en vanaf n8n 3.0 alleen Docker. → keuze voorgelegd aan eigenaar.
+
+### Stap 2 — Media-worker ✅
+- ✅ Demo-short end-to-end: `data/demo/short.mp4` — 1080×1920, 30 fps, 29,6 s, −14,4 LUFS, script-match 98%, QA geslaagd. Rendertijd ±65 s.
+- ✅ Opgelost: faster-whisper 1.2.1 werkt niet met PyAV 19 → audio wordt nu door FFmpeg gedecodeerd.
+- ✅ Opgelost: stem te zacht (−16,5 LUFS) → compressie vóór normalisatie.
+- ✅ Ondertitels blijven max 0,8 s staan in pauzes (geen flikkering).
+- ✅ 53 tests geslaagd.
+- ✅ Python 3.13 naast 3.15 (3.15 is te nieuw: `onnxruntime` heeft nog geen wheel). Oude omgeving bewaard als `.venv315`.
+- ✅ FFmpeg geïnstalleerd via winget (`Gyan.FFmpeg`).
+- ℹ️ Eigenaar heeft een **Higgsfield Max-plan**. Wordt na de media-worker als provider aangesloten (via de Budget Guard, met creditplafond).
+- Gepland:
+  1. Projectomgeving overzetten naar Python 3.13 (oude 3.15-omgeving blijft bewaard als `.venv315`).
+  2. `factory/media/`: ffprobe-wrapper, renderer (beelden + stem → 9:16-video met beweging), karaoke-ondertitels, loudness −14 LUFS.
+  3. Technische QA-check (resolutie, duur, audio, ondertitels).
+  4. Tests met synthetisch gegenereerde testmedia (geen downloads nodig).
+  5. Kokoro-stem (lokaal, gratis) + faster-whisper (woord-timestamps).
+
+### Stap 1 — Fundament ✅
+- Plan A–G opgeslagen (`docs/plan-v1.md`), beslissingen (`docs/decisions.md`).
+- Policy, database, Budget Guard, Paid Call Gateway, job-state-machine, auditlog, secrets, CLI.
+- 42 tests geslaagd (incl. 20 gelijktijdige reserveringen → precies 5 toegestaan).

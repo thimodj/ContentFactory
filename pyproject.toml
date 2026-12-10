@@ -1,0 +1,33 @@
+[project]
+name = "content-factory"
+version = "0.1.0"
+description = "Autonome AI-contentfactory met harde budgetcontrole"
+requires-python = ">=3.12"
+dependencies = [
+    "sqlalchemy>=2.0",
+    "pydantic>=2",
+    "pyyaml>=6",
+    "tzdata",
+    "keyring>=25",
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "httpx"]
+
+media = [
+    "faster-whisper>=1.1",   # woord-timestamps voor ondertitels + transcript-QA
+    "kokoro-onnx>=0.4",      # lokale TTS (gratis)
+    "soundfile",
+]
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["factory*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

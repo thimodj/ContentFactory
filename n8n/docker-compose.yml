@@ -1,0 +1,32 @@
+# n8n = "het bedrijf": CEO + agents + planning + goedkeuring.
+# Starten:   cd n8n ; docker compose up -d      → http://localhost:5678
+# Stoppen:   docker compose down                 (data blijft in volume n8n_data)
+#
+# Veiligheid:
+# - Poort alleen op 127.0.0.1 → niet bereikbaar vanaf je netwerk.
+# - Geen sleutels van betaalde videodiensten in n8n; die gaan via de toolbox-API (Budget Guard).
+# - Image vastgepind op de geteste versie (zie docs/voortgang.md).
+name: content-factory
+
+services:
+  n8n:
+    # Vastgepind op geteste versie (2026-12-10). Upgraden = bewust: tag+digest aanpassen, testen, voortgang.md bijwerken.
+    image: docker.n8n.io/n8nio/n8n:3.5.5@sha256:20463bad8ef47097b348600b0fdad221b45776ef355e490b4c12af74ced90e2d
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5678:5678"
+    environment:
+      - GENERIC_TIMEZONE=Europe/Amsterdam
+      - TZ=Europe/Amsterdam
+      - N8N_HOST=localhost
+      - N8N_PORT=5678
+      - N8N_PROTOCOL=http
+      - N8N_DIAGNOSTICS_ENABLED=false
+      - N8N_PERSONALIZATION_ENABLED=false
+    volumes:
+      - n8n_data:/home/node/.n8n
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # toolbox-API: http://host.docker.internal:8787
+
+volumes:
+  n8n_data:
