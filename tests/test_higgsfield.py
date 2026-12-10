@@ -260,6 +260,14 @@ def test_api_generate_denied_by_policy(api):
     {"style": "file:geheim.pdf"},
     {"weird": "config/policy.yaml"},                # onbekend type → media → alleen uit data/
     {"prompt": __file__},                           # prompt = absoluut pad naar bestaand bestand
+    {"prompt": "  C:geheim.txt"},                   # drive-relatief, met spaties ervoor
+    {"prompt": "\\\\server\\share\\x"},            # UNC
+    {"prompt": "file:geheim.pdf"},
+    {"prompt": "https://evil.example/x"},
+    {"prompt": "kat\x00"},
+    {"style": " C:/Users/thimo/geheim.pdf"},       # spatie ervoor
+    {"style": "C:geheim.txt"},
+    {"style": "geheim\n"},
 ])
 def test_api_rejects_unsafe_params(api, params):
     r = api.post("/generate/higgsfield/quote", headers=AG, json={"model": "kling3_0_turbo", "params": params})
@@ -352,3 +360,11 @@ def test_unknown_param_type_is_treated_as_media(tmp_path):
     assert not is_media_param("prompt", "string") and not is_media_param("duration", "integer")
     assert not is_media_param("generate_audio", "boolean")
     assert is_media_param("start_image", "string")
+
+
+def test_normal_prompts_still_allowed(tmp_path):
+    cli = FakeCli()
+    hp = HiggsfieldProvider(runner=cli, media_root=tmp_path)
+    for prompt in ["A cat on a roof, 9:16 / vertical, golden hour", "Close-up.\nSlow push-in", "50/50 split screen"]:
+        hp.quote_credits("kling3_0_turbo", {"prompt": prompt, "aspect_ratio": "9:16", "style": "cinematic"})
+    assert len(cli.subcommands()) == 3

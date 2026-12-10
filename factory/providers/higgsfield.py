@@ -113,6 +113,26 @@ SCALAR_TYPES = {"string", "integer", "number", "boolean", "string|null", "intege
 _PATHLIKE = re.compile(r"^([A-Za-z]:|[\\/]|~|\.\.?[\\/])|[\\/]\.\.([\\/]|$)")
 
 
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+
+
+def check_text_value(key: str, v: str) -> None:
+    """Tekst mag nooit als pad of URI gelezen kunnen worden. Gecontroleerd op de gestripte waarde."""
+    s = v.strip()
+    if key == "prompt":
+        # Vrije tekst (mag '/' en regeleinden bevatten), maar niet beginnen als pad/URI.
+        if _CONTROL.search(v):
+            raise HiggsfieldNotSubmitted("prompt bevat stuurtekens")
+        if _PATHLIKE.match(s) or _URI.match(s):
+            raise HiggsfieldNotSubmitted("prompt mag niet beginnen met een bestandspad of URI")
+        return
+    if v != s or "\n" in v or "\t" in v or _CONTROL.search(v):
+        raise HiggsfieldNotSubmitted(f"{key}: spaties rondom of stuurtekens niet toegestaan")
+    # (geen pathlib .drive: op Windows ziet die '9:16' als station '9:')
+    if _PATHLIKE.search(s) or _URI.search(s):
+        raise HiggsfieldNotSubmitted(f"{key}: bestandspad of URI niet toegestaan")
+
+
 def is_media_param(name: str, type_: str) -> bool:
     """Fail closed: alles wat geen gewoon scalair type is (array, object, onbekend) telt als media."""
     t = type_.strip().lower()
@@ -297,11 +317,7 @@ class HiggsfieldProvider(Provider):
                     if not isinstance(v, (str, int, float, bool)):
                         raise HiggsfieldNotSubmitted(f"{key}: alleen tekst, getal of ja/nee")
                     if isinstance(v, str):
-                        if key == "prompt":
-                            if Path(v.strip()).is_absolute() and Path(v.strip()).exists():
-                                raise HiggsfieldNotSubmitted("prompt is een bestandspad")
-                        elif _PATHLIKE.search(v) or _URI.search(v):
-                            raise HiggsfieldNotSubmitted(f"{key}: bestandspad of URI niet toegestaan")
+                        check_text_value(key, v)
                 resolved = values
             out[key] = resolved if isinstance(value, list) else resolved[0]
         return out
