@@ -85,9 +85,28 @@ def test_settle_only_anthropic_reservations(client, guard):
 
 
 # ── research-rapport ──
-def report(ideas, **kw):
-    return {"report": {"market_notes": "x", "recommended_niche": "space facts", "ideas": ideas, **kw},
-            "search_result_urls": ["https://Example.com/a/", "https://news.example.org/b#top", "http://insecure.example/c"]}
+CONTENT = [  # zoals in een echt Claude-antwoord
+    {"type": "server_tool_use", "name": "web_search", "input": {"query": "x"}},
+    {"type": "web_search_tool_result", "content": [
+        {"type": "web_search_result", "url": "https://Example.com/a/", "title": "a"},
+        {"type": "web_search_result", "url": "http://insecure.example/c", "title": "c"}]},
+    {"type": "text", "text": "{...}", "citations": [{"url": "https://news.example.org/b#top"}]},
+]
+
+
+def settled_research(c, content=CONTENT):
+    rid = reserve(c).json()["reservation_id"]
+    r = c.post("/llm/settle", headers=AG, json={"reservation_id": rid, "content": content,
+                                               "usage": {"input_tokens": 10, "output_tokens": 10}})
+    assert r.json()["status"] == "settled"
+    return rid
+
+
+def post_report(c, ideas, rid=None, **kw):
+    rid = rid or settled_research(c)
+    body = {"report": {"market_notes": "x", "recommended_niche": "space facts", "ideas": ideas, **kw},
+            "reservation_id": rid}
+    return c.post("/research/report", headers=AG, json=body)
 
 
 def idea(title, sources):
@@ -96,14 +115,13 @@ def idea(title, sources):
 
 def test_report_creates_only_verified_new_ideas(client, engine):
     create_job(engine, "Black holes explained in 30 seconds")
-    body = report([
+    r = post_report(client, [
         idea("Why Mars is red", ["https://example.com/a"]),                       # bron in zoekresultaten
         idea("Black holes: explained in 30 seconds!", ["https://example.com/a"]),  # bestaat al
         idea("Made up fact", ["https://not-searched.example/x"]),                 # bron niet gezocht
         idea("Insecure source", ["http://insecure.example/c"]),                   # geen https
-        idea("Neutron stars spin fast", ["https://news.example.org/b"]),
+        idea("Neutron stars spin fast", ["https://news.example.org/b"]),          # uit citatie
     ])
-    r = client.post("/research/report", headers=AG, json=body)
     assert r.status_code == 200, r.text
     out = r.json()
     assert [c["title"] for c in out["created"]] == ["Why Mars is red", "Neutron stars spin fast"]
@@ -116,14 +134,14 @@ def test_report_creates_only_verified_new_ideas(client, engine):
 def test_report_respects_max_ideas(client):
     n = load_strategy().research.ideas_per_run
     ideas = [idea(f"Unique idea number {i}", ["https://example.com/a"]) for i in range(n + 2)]
-    out = client.post("/research/report", headers=AG, json=report(ideas)).json()
+    out = post_report(client, ideas).json()
     assert len(out["created"]) == n and len(out["skipped"]) == 2
 
 
 def test_report_schema_enforced(client):
-    bad = report([idea("ok title", ["https://example.com/a"])],
-                 niche_comparison=[{"niche": "x y", "demand": 9, "competition_gap": 1, "cost_fit": 1, "safety": 1}])
-    assert client.post("/research/report", headers=AG, json=bad).status_code == 422
+    r = post_report(client, [idea("ok title", ["https://example.com/a"])],
+                    niche_comparison=[{"niche": "x y", "demand": 9, "competition_gap": 1, "cost_fit": 1, "safety": 1}])
+    assert r.status_code == 422
 
 
 def test_context_contains_strategy_and_titles(client, engine):
@@ -145,3 +163,24 @@ def test_context_skips_when_backlog_full(client, engine):
         create_job(engine, f"Backlog idea {i}")
     ctx = client.get("/research/context", headers=AG).json()
     assert ctx["skip"] is True and ctx["open_ideas"] == MAX_OPEN_IDEAS
+
+
+def test_report_needs_settled_reservation_and_is_single_use(client):
+    ideas = [idea("Why Mars is red", ["https://example.com/a"])]
+    assert post_report(client, ideas, rid="00000000-0000-0000-0000-000000000000").status_code == 409
+    open_rid = reserve(client).json()["reservation_id"]                     # niet afgerekend
+    assert post_report(client, ideas, rid=open_rid).status_code == 409
+    rid = settled_research(client)
+    assert post_report(client, ideas, rid=rid).status_code == 200
+    assert post_report(client, [idea("Other title", ["https://example.com/a"])], rid=rid).status_code == 409
+
+
+def test_caller_supplied_urls_are_ignored(client):
+    rid = settled_research(client, content=[])                              # geen zoekresultaten
+    body = {"report": {"ideas": [idea("Why Mars is red", ["https://example.com/a"])]}, "reservation_id": rid,
+            "search_result_urls": ["https://example.com/a"]}
+    r = client.post("/research/report", headers=AG, json=body)
+    assert r.status_code == 422  # extra veld bestaat niet meer
+    body.pop("search_result_urls")
+    out = client.post("/research/report", headers=AG, json=body).json()
+    assert out["created"] == [] and out["skipped"][0]["reason"].startswith("geen bron")

@@ -52,7 +52,9 @@ Live bijgehouden tijdens het bouwen. Nieuwste bovenaan.
 - ✅ `GET /research/context`, `POST /research/report`: rapport wordt gevalideerd (schema), ideeën alleen met een bron die echt in de zoekresultaten van die run zat, geen dubbele titels, max 5 per run; rapport in `data/research/`. Overslaan als ≥10 onbehandelde ideeën.
 - ✅ Workflow `02 · Research` (Claude Sonnet 5.5 + web_search_20260318, max 5 zoekopdrachten); CEO start research automatisch als het dagplan ≥1 video bevat. Setup-script ondersteunt `{{WF:naam}}`.
 - ✅ Gratis test met kill-switch dicht: gestopt bij "Budget reserveren" (KILL_SWITCH), Claude niet aangeroepen. 137 tests.
-- ⏳ Eigenaar: akkoord voor één echte research-run (kill-switch kort open, ±€0,10–0,30).
+- ✅ Echte research-run (eigenaar-akkoord, kill-switch ±2 min open, daarna dicht): **€0,12** (33k in / 3k uit, Sonnet 5.5 + web search). 37 zoekresultaat-URL's, 3 niches vergeleken, advies: **Space & night-sky facts**; 5 ideeën als IDEA-jobs, alle met echte bronnen. Rapport: `data/research/research-20261210-013623.json`.
+- ✅ Security-review: bronnencontrole leunde op een URL-lijst van n8n. Nu haalt de toolbox de URL's zelf uit het Claude-antwoord bij `/llm/settle` en bewaart ze bij de reservering; `/research/report` vereist een afgerekende research-reservering en is eenmalig per reservering. 139 tests. (Nieuwe route nog niet live met Claude gedraaid; volgende echte run bevestigt het.)
+- ⏳ Eigenaar: niche kiezen (advies: Space & night-sky facts).
 
 ## 2026-12-09
 

@@ -80,10 +80,52 @@ class ResearchReport(BaseModel):
 
 
 class ReportIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")  # bv. een eigen URL-lijst meesturen kan niet
     report: ResearchReport
-    search_result_urls: list[str] = Field(default_factory=list, max_length=200,
-                                          description="URL's uit de web_search_tool_result-blokken van deze run")
-    reservation_id: str | None = None
+    reservation_id: str = Field(max_length=36, description="afgerekende Claude-reservering van deze research-run")
+
+
+class SourcesUnavailable(Exception):
+    pass
+
+
+def extract_result_urls(content: list[Any]) -> list[str]:
+    """URL's uit web_search_tool_result-blokken en citaties van een Claude-antwoord."""
+    urls: list[str] = []
+    for b in content:
+        if not isinstance(b, dict):
+            continue
+        if b.get("type") == "web_search_tool_result" and isinstance(b.get("content"), list):
+            urls += [r["url"] for r in b["content"] if isinstance(r, dict) and isinstance(r.get("url"), str)]
+        if b.get("type") == "text":
+            urls += [c["url"] for c in b.get("citations") or [] if isinstance(c, dict) and isinstance(c.get("url"), str)]
+    return list(dict.fromkeys(urls))[:500]
+
+
+def store_sources(dir_: Path, reservation_id: str, purpose: str, content: list[Any]) -> int:
+    """Bij het afrekenen: zoekresultaat-URL's vastleggen bij de reservering (toolbox-kant)."""
+    urls = extract_result_urls(content)
+    dir_.mkdir(parents=True, exist_ok=True)
+    (dir_ / f"{reservation_id}.json").write_text(json.dumps(
+        {"purpose": purpose, "urls": urls, "used": False}), encoding="utf-8")
+    return len(urls)
+
+
+def claim_sources(dir_: Path, reservation_id: str, purpose: str) -> set[str]:
+    """Eenmalig de bij het afrekenen vastgelegde URL's ophalen."""
+    if not re.fullmatch(r"[0-9a-f-]{36}", reservation_id):
+        raise SourcesUnavailable("ongeldige reservation_id")
+    f = dir_ / f"{reservation_id}.json"
+    if not f.is_file():
+        raise SourcesUnavailable("geen afgerekende Claude-aanroep met zoekresultaten voor deze reservering")
+    data = json.loads(f.read_text(encoding="utf-8"))
+    if data.get("purpose") != purpose:
+        raise SourcesUnavailable(f"reservering is voor '{data.get('purpose')}', niet '{purpose}'")
+    if data.get("used"):
+        raise SourcesUnavailable("de zoekresultaten van deze reservering zijn al gebruikt")
+    data["used"] = True
+    f.write_text(json.dumps(data), encoding="utf-8")
+    return {n for u in data["urls"] if (n := norm_url(u))}
 
 
 # ── helpers ───────────────────────────────────────────────────────────────────
@@ -125,8 +167,8 @@ def build_context(engine: Engine, strategy: Strategy, latest_plan: dict | None) 
     }
 
 
-def process_report(engine: Engine, strategy: Strategy, body: ReportIn, out_dir: Path) -> dict:
-    found = {n for u in body.search_result_urls if (n := norm_url(u))}
+def process_report(engine: Engine, strategy: Strategy, body: ReportIn, out_dir: Path, found: set[str]) -> dict:
+    """`found` = zoekresultaat-URL's die de toolbox zelf bij het afrekenen heeft vastgelegd."""
     existing = {norm_title(j["title"]) for j in list_jobs(engine)}
     niche = strategy.niche or body.report.recommended_niche
 
@@ -152,7 +194,7 @@ def process_report(engine: Engine, strategy: Strategy, body: ReportIn, out_dir: 
     out_dir.mkdir(parents=True, exist_ok=True)
     report_file = out_dir / f"research-{stamp}.json"
     report_file.write_text(json.dumps({
-        "report": body.report.model_dump(), "search_result_urls": sorted(found),
+        "report": body.report.model_dump(), "search_result_urls": sorted(found),  # uit de toolbox, niet van n8n
         "created": created, "skipped": skipped, "reservation_id": body.reservation_id,
     }, indent=2, ensure_ascii=False), encoding="utf-8")
 

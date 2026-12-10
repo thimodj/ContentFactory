@@ -34,7 +34,8 @@ from .ceo import compute_status, latest_plan, record_plan
 from .db import cost_ledger
 from .llm_cost import UnknownModel, actual_eur, estimate_eur
 from .money import to_micros
-from .research import ReportIn, build_context, load_strategy, process_report
+from .research import (ReportIn, SourcesUnavailable, build_context, claim_sources, load_strategy,
+                       process_report, store_sources)
 from .gateway import PaidCallGateway
 from .jobs import HUMAN, State, TransitionError, create_job, get_job, list_jobs, resume, transition
 from .policy import load_policy
@@ -110,6 +111,8 @@ class LlmSettleIn(BaseModel):
     reservation_id: str = Field(max_length=36)
     usage: dict[str, Any] | None = None
     http_status: int | None = Field(None, ge=100, le=599)
+    content: list[Any] | None = Field(None, max_length=500,
+                                      description="content-blokken van het Claude-antwoord; de toolbox haalt er zelf de zoekresultaat-URL's uit")
 
 
 # ── helpers ───────────────────────────────────────────────────────────────────
@@ -287,11 +290,12 @@ def create_app(
             except (UnknownModel, ValueError) as e:
                 raise HTTPException(400, str(e)) from e
             guard.settle(body.reservation_id, cost, note="afgerekend op usage van de API")
+            n_urls = store_sources(data_dir / "llm", body.reservation_id, row["purpose"], body.content or [])
             log_action(engine, x_agent, f"llm_call:{row['purpose']}", provider="anthropic", model=row["model"],
                        job_id=row["job_id"], input_tokens=body.usage.get("input_tokens"),
                        output_tokens=body.usage.get("output_tokens"), cost_micros=to_micros(cost),
                        detail={"reservation": body.reservation_id, "usage": body.usage})
-            return {"status": "settled", "eur": str(cost.quantize(Decimal("0.0001")))}
+            return {"status": "settled", "eur": str(cost.quantize(Decimal("0.0001"))), "source_urls": n_urls}
         if body.http_status is not None and body.http_status >= 400:
             # Anthropic factureert geen mislukte requests (foutstatus).
             guard.release(body.reservation_id, note=f"Claude-aanroep mislukt (HTTP {body.http_status})")
@@ -308,7 +312,16 @@ def create_app(
 
     @app.post("/research/report")
     def research_report(body: ReportIn, _: Annotated[str, Depends(agent_auth)]) -> dict:
-        return process_report(engine, load_strategy(), body, data_dir / "research")
+        with engine.connect() as conn:
+            st = conn.execute(select(cost_ledger.c.status, cost_ledger.c.provider)
+                              .where(cost_ledger.c.id == body.reservation_id)).first()
+        if st is None or st.provider != "anthropic" or st.status != "settled":
+            raise HTTPException(409, "rapport hoort bij een afgerekende Claude-reservering")
+        try:
+            found = claim_sources(data_dir / "llm", body.reservation_id, "research")
+        except SourcesUnavailable as e:
+            raise HTTPException(409, str(e)) from e
+        return process_report(engine, load_strategy(), body, data_dir / "research", found)
 
     # ── CEO ──
     def _ceo_status() -> dict:

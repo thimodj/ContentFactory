@@ -182,7 +182,7 @@
         "options": {},
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ reservation_id: $('Prompt bouwen').first().json.reservation_id, usage: ($json.body && $json.body.usage) || null, http_status: $json.statusCode }) }}"
+        "jsonBody": "={{ JSON.stringify({ reservation_id: $('Prompt bouwen').first().json.reservation_id, usage: ($json.body && $json.body.usage) || null, http_status: $json.statusCode, content: ($json.body && $json.body.content) || null }) }}"
       },
       "name": "Kosten afrekenen",
       "type": "n8n-nodes-base.httpRequest",
@@ -197,7 +197,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// Antwoord van Claude → rapport + alle URL's die echt in de zoekresultaten zaten.\nconst res = $('Claude + web search').first().json;\nif (res.statusCode >= 400) throw new Error(`Claude-aanroep mislukt (HTTP ${res.statusCode}): ` + JSON.stringify(res.body).slice(0, 400));\nconst body = res.body;\nif (body.stop_reason !== 'end_turn') throw new Error('Claude stopte met stop_reason=' + body.stop_reason);\nconst urls = new Set();\nlet text = '';\nfor (const b of body.content || []) {\n  if (b.type === 'web_search_tool_result' && Array.isArray(b.content)) {\n    for (const r of b.content) if (r && r.url) urls.add(r.url);\n  }\n  if (b.type === 'text') {\n    text += b.text;\n    for (const c of b.citations || []) if (c.url) urls.add(c.url);\n  }\n}\nconst start = text.indexOf('{'), end = text.lastIndexOf('}');\nif (start < 0 || end <= start) throw new Error('Geen JSON in antwoord: ' + text.slice(0, 300));\nconst report = JSON.parse(text.slice(start, end + 1));\nreturn [{ json: { report, search_result_urls: [...urls].slice(0, 200), reservation_id: $('Prompt bouwen').first().json.reservation_id } }];"
+        "jsCode": "// Antwoord van Claude → rapport. De zoekresultaat-URL's legt de toolbox zelf vast bij het afrekenen.\nconst res = $('Claude + web search').first().json;\nif (res.statusCode >= 400) throw new Error(`Claude-aanroep mislukt (HTTP ${res.statusCode}): ` + JSON.stringify(res.body).slice(0, 400));\nconst body = res.body;\nif (body.stop_reason !== 'end_turn') throw new Error('Claude stopte met stop_reason=' + body.stop_reason);\nconst text = (body.content || []).filter(b => b.type === 'text').map(b => b.text).join('');\nconst start = text.indexOf('{'), end = text.lastIndexOf('}');\nif (start < 0 || end <= start) throw new Error('Geen JSON in antwoord: ' + text.slice(0, 300));\nconst report = JSON.parse(text.slice(start, end + 1));\nreturn [{ json: { report, reservation_id: $('Prompt bouwen').first().json.reservation_id } }];"
       },
       "name": "Rapport uitlezen",
       "type": "n8n-nodes-base.code",

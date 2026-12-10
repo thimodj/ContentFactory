@@ -66,3 +66,4 @@ Elke beslissing: datum, besluit, waarom, wanneer herzien.
 ## 2026-12-10 — Research alleen met echte bronnen
 - **Besluit:** een idee wordt alleen een job als minstens één bron-URL letterlijk in de web-search-resultaten van díe run zat.
 - **Waarom:** voorkomt verzonnen "trends" en verzonnen bronnen; basis voor claim-check later.
+- **Uitvoering:** de toolbox haalt de zoekresultaat-URL's zelf uit het Claude-antwoord bij het afrekenen (`/llm/settle`) en koppelt ze aan die reservering; een rapport kan alleen die lijst gebruiken, één keer. Restrisico: n8n geeft het antwoord door; wie het agents-token heeft kan dat vervalsen. Volledig dicht = Claude-aanroep in de toolbox zelf doen (later te overwegen).
