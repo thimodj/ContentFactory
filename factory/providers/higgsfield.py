@@ -26,6 +26,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
@@ -78,9 +79,21 @@ def find_cli() -> str:
     return exe
 
 
+_EMPTY_CWD: str | None = None
+
+
+def _empty_cwd() -> str:
+    """Lege werkmap voor de CLI: een relatief pad kan zo nooit naar een echt bestand wijzen
+    (de CLI uploadt lokale paden automatisch)."""
+    global _EMPTY_CWD
+    if _EMPTY_CWD is None or any(Path(_EMPTY_CWD).iterdir()):
+        _EMPTY_CWD = tempfile.mkdtemp(prefix="hf-cwd-")
+    return _EMPTY_CWD
+
+
 def subprocess_runner(args: list[str], timeout_s: float) -> CliResult:
     p = subprocess.run([find_cli(), *args], capture_output=True, text=True, encoding="utf-8",
-                       errors="replace", timeout=timeout_s, check=False)
+                       errors="replace", timeout=timeout_s, check=False, cwd=_empty_cwd())
     return CliResult(p.returncode, p.stdout, p.stderr)
 
 
@@ -94,11 +107,20 @@ RESERVED_KEYS = {"json", "no_color", "help", "version", "wait", "wait_timeout", 
 MEDIA_KEYS = {"image", "video", "audio", "start_image", "end_image", "medias",
               "image_references", "video_references", "audio_references"}
 _MEDIA_SUFFIXES = ("_image", "_images", "_video", "_videos", "_audio", "_references", "_media", "_medias")
+_URI = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:(//|[\\/])|^file:", re.IGNORECASE)
+SCALAR_TYPES = {"string", "integer", "number", "boolean", "string|null", "integer|null",
+                "number|null", "boolean|null"}
 _PATHLIKE = re.compile(r"^([A-Za-z]:|[\\/]|~|\.\.?[\\/])|[\\/]\.\.([\\/]|$)")
 
 
 def is_media_param(name: str, type_: str) -> bool:
-    return "object" in type_ or name in MEDIA_KEYS or name.endswith(_MEDIA_SUFFIXES)
+    """Fail closed: alles wat geen gewoon scalair type is (array, object, onbekend) telt als media."""
+    t = type_.strip().lower()
+    if t not in SCALAR_TYPES:
+        return True
+    if not t.startswith("string"):
+        return False  # getal of ja/nee kan geen bestand zijn (bijv. seedance generate_audio)
+    return name in MEDIA_KEYS or name.endswith(_MEDIA_SUFFIXES)
 
 
 def params_to_args(params: dict[str, Any]) -> list[str]:
@@ -274,8 +296,12 @@ class HiggsfieldProvider(Provider):
                 for v in values:
                     if not isinstance(v, (str, int, float, bool)):
                         raise HiggsfieldNotSubmitted(f"{key}: alleen tekst, getal of ja/nee")
-                    if isinstance(v, str) and key != "prompt" and _PATHLIKE.search(v):
-                        raise HiggsfieldNotSubmitted(f"{key}: bestandspad niet toegestaan")
+                    if isinstance(v, str):
+                        if key == "prompt":
+                            if Path(v.strip()).is_absolute() and Path(v.strip()).exists():
+                                raise HiggsfieldNotSubmitted("prompt is een bestandspad")
+                        elif _PATHLIKE.search(v) or _URI.search(v):
+                            raise HiggsfieldNotSubmitted(f"{key}: bestandspad of URI niet toegestaan")
                 resolved = values
             out[key] = resolved if isinstance(value, list) else resolved[0]
         return out

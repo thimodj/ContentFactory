@@ -1,6 +1,7 @@
 """Higgsfield-adapter met een nep-CLI: er gaat nooit iets naar de echte dienst."""
 
 import json
+from pathlib import Path
 from decimal import Decimal
 
 import pytest
@@ -26,7 +27,7 @@ SCHEMA = {"params": [{"name": "prompt", "type": "string"}, {"name": "duration", 
                      {"name": "aspect_ratio", "type": "string"}, {"name": "resolution", "type": "string"},
                      {"name": "start_image", "type": "object|null"}, {"name": "image_references", "type": "array"},
                      {"name": "input_frame", "type": "object"}, {"name": "style", "type": "string"},
-                     {"name": "flag", "type": "boolean"}]}
+                     {"name": "flag", "type": "boolean"}, {"name": "weird", "type": "file"}]}
 
 
 class FakeCli:
@@ -255,6 +256,10 @@ def test_api_generate_denied_by_policy(api):
     {"input_frame": "C:/Users/thimo/geheim.pdf"},   # media volgens schema, naam niet in vaste lijst
     {"style": "C:/Users/thimo/geheim.pdf"},         # pad in gewone tekstparameter
     {"style": "../../geheim.pdf"},
+    {"style": "file:///C:/Users/thimo/geheim.pdf"},
+    {"style": "file:geheim.pdf"},
+    {"weird": "config/policy.yaml"},                # onbekend type → media → alleen uit data/
+    {"prompt": __file__},                           # prompt = absoluut pad naar bestaand bestand
 ])
 def test_api_rejects_unsafe_params(api, params):
     r = api.post("/generate/higgsfield/quote", headers=AG, json={"model": "kling3_0_turbo", "params": params})
@@ -332,3 +337,18 @@ def test_preview_url_not_in_results(engine, guard, hf_policy):
                         "min_result_url": "https://cdn/x_min.webp", "result_url": "https://cdn/x.png"})
     res = gw(engine, guard, hf_policy, cli).call("higgsfield", "kling3_0_turbo", REQ, agent="a")
     assert res.output["urls"] == ["https://cdn/x.png"]
+
+
+def test_cli_runs_in_empty_dir():
+    from factory.providers import higgsfield as hfmod
+    d = Path(hfmod._empty_cwd())
+    assert d.is_dir() and not any(d.iterdir()) and d.resolve() != Path.cwd().resolve()
+
+
+def test_unknown_param_type_is_treated_as_media(tmp_path):
+    from factory.providers.higgsfield import is_media_param
+    assert is_media_param("kling_element_ids", "array")
+    assert is_media_param("x", "file")
+    assert not is_media_param("prompt", "string") and not is_media_param("duration", "integer")
+    assert not is_media_param("generate_audio", "boolean")
+    assert is_media_param("start_image", "string")
