@@ -62,7 +62,8 @@ Live bijgehouden tijdens het bouwen. Nieuwste bovenaan.
 - ✅ Goedgekeurd script → `SCRIPT_QA` (klaar voor productie), opgeslagen in `data/jobs/<id>/script/`.
 - ✅ Workflow `03 · Script` (Sonnet 5.5 + web_fetch, max 3 pagina's, geen extra kosten per ophaling); CEO → Research (wacht) → Script. Setup publiceert sub-workflows automatisch.
 - ✅ Gratis test met kill-switch dicht: gestopt bij "Budget reserveren". 146 tests.
-- ⏳ Eigenaar: akkoord voor één echte script-run (±€0,05–0,15).
+- ✅ Echte script-run (eigenaar-akkoord, kill-switch kort open, daarna dicht): **€0,054** (19k in / 2k uit). Eerste poging door alle controles: 7 scènes, 115 woorden (±46 s), 8 beweringen met bron (EarthSky, AccuWeather; beide echt opgehaald), beeldkosten ±€0,19. Job "Tonight's Shooting Stars…" staat in SCRIPT_QA.
+- ℹ️ De toolbox controleert dat de bron gelezen is, niet dat de bewering letterlijk in de bron staat. Een goedkope fact-check (Haiku) kan dat later doen.
 - ⏳ Claude ↔ OpenAI-vergelijking: wacht op OpenAI-sleutel + akkoord policy-regel (zie decisions).
 
 ## 2026-12-09
