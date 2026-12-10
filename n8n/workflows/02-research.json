@@ -1,0 +1,364 @@
+{
+  "name": "02 · Research",
+  "nodes": [
+    {
+      "parameters": {},
+      "name": "Aangeroepen door CEO",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {},
+      "name": "Handmatig starten",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "http://host.docker.internal:8787/research/context",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Agent",
+              "value": "research"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Research-context",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        100
+      ],
+      "credentials": {
+        "httpHeaderAuth": "{{CRED:Toolbox agents}}"
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "skip",
+              "leftValue": "={{ $json.skip }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "false",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Nieuwe ideeën nodig?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        480,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8787/llm/reserve",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Agent",
+              "value": "research"
+            }
+          ]
+        },
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: $json.model, est_input_tokens: 8000, max_output_tokens: 8000, max_web_searches: $json.max_web_searches, purpose: 'research' }) }}"
+      },
+      "name": "Budget reserveren",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": "{{CRED:Toolbox agents}}"
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Context uit de toolbox → volledige Anthropic Messages API-request (web search aan).\nconst ctx = $('Research-context').first().json;\nconst reservation = $('Budget reserveren').first().json;\nconst system = [\n  \"You are the research agent of a small, faceless short-form video studio.\",\n  \"Videos are made with AI visuals (images and short clips), an AI voice-over and captions, for YouTube Shorts, TikTok, Instagram Reels and Snapchat Spotlight.\",\n  `Market: ${ctx.market}. Language of the videos: ${ctx.language}. Today: ${ctx.today}.`,\n  \"\",\n  \"Rules:\",\n  `- Use the web_search tool for current evidence (at most ${ctx.max_web_searches} searches). Do not rely on memory for anything that is supposed to be current.`,\n  \"- Every idea must cite at least one URL that appeared in YOUR search results in this conversation, copied exactly. Ideas without such a source are discarded automatically.\",\n  `- Never propose these topics: ${ctx.avoid.join('; ')}.`,\n  \"- Do not repeat or closely paraphrase any existing title you are given.\",\n  \"- Prefer evergreen-but-timely ideas that work in 25-60 seconds, have a strong first-second hook, and can be illustrated with AI visuals (no real people, no brands' logos, no copyrighted characters).\",\n  \"\",\n  \"Scoring (1-5, higher is always better): demand = audience interest now; competition_gap = room for a new channel; cost_fit = easy to produce with AI visuals within EUR 1.50 per video; safety = low risk of false claims, copyright or platform-policy problems.\",\n  \"\",\n  \"Answer with ONLY one JSON object, no prose around it, with this shape:\",\n  '{\"market_notes\": \"\", \"niche_comparison\": [{\"niche\": \"\", \"demand\": 1, \"competition_gap\": 1, \"cost_fit\": 1, \"safety\": 1, \"evidence\": \"\", \"sources\": [\"\"]}], \"recommended_niche\": \"\", \"recommendation_reason\": \"\", \"ideas\": [{\"title\": \"\", \"hook\": \"\", \"angle\": \"\", \"why_now\": \"\", \"sources\": [\"\"]}]}'\n].join(\"\\n\");\n\nconst task = [];\nif (!ctx.niche) {\n  task.push(\"No niche has been chosen yet. Compare exactly 3 niches suitable for this studio (include these candidates if given: \" + (ctx.niche_candidates.join(', ') || 'none') + \"), score them, and recommend one in recommended_niche.\");\n} else {\n  task.push(`The niche is fixed: \"${ctx.niche}\". Leave niche_comparison empty and set recommended_niche to it.`);\n}\ntask.push(`Then propose ${ctx.ideas_per_run} video ideas for the recommended niche.`);\nif (ctx.research_brief) task.push(\"Brief from the CEO (may be written in Dutch): \" + ctx.research_brief);\ntask.push(\"Existing titles (do not repeat): \" + JSON.stringify(ctx.existing_titles));\n\nreturn [{ json: {\n  reservation_id: reservation.reservation_id,\n  request: {\n    model: ctx.model,\n    max_tokens: 8000,\n    system,\n    messages: [{ role: \"user\", content: task.join(\"\\n\\n\") }],\n    tools: [{ type: \"web_search_20260318\", name: \"web_search\", max_uses: ctx.max_web_searches }],\n    output_config: { effort: \"medium\" },\n  },\n} }];"
+      },
+      "name": "Prompt bouwen",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "anthropicApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "anthropic-version",
+              "value": "2023-06-01"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.request) }}",
+        "options": {
+          "timeout": 300000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "name": "Claude + web search",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        0
+      ],
+      "credentials": {
+        "anthropicApi": "{{CRED:Anthropic account}}"
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8787/llm/settle",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Agent",
+              "value": "research"
+            }
+          ]
+        },
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ reservation_id: $('Prompt bouwen').first().json.reservation_id, usage: ($json.body && $json.body.usage) || null, http_status: $json.statusCode }) }}"
+      },
+      "name": "Kosten afrekenen",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1440,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": "{{CRED:Toolbox agents}}"
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Antwoord van Claude → rapport + alle URL's die echt in de zoekresultaten zaten.\nconst res = $('Claude + web search').first().json;\nif (res.statusCode >= 400) throw new Error(`Claude-aanroep mislukt (HTTP ${res.statusCode}): ` + JSON.stringify(res.body).slice(0, 400));\nconst body = res.body;\nif (body.stop_reason !== 'end_turn') throw new Error('Claude stopte met stop_reason=' + body.stop_reason);\nconst urls = new Set();\nlet text = '';\nfor (const b of body.content || []) {\n  if (b.type === 'web_search_tool_result' && Array.isArray(b.content)) {\n    for (const r of b.content) if (r && r.url) urls.add(r.url);\n  }\n  if (b.type === 'text') {\n    text += b.text;\n    for (const c of b.citations || []) if (c.url) urls.add(c.url);\n  }\n}\nconst start = text.indexOf('{'), end = text.lastIndexOf('}');\nif (start < 0 || end <= start) throw new Error('Geen JSON in antwoord: ' + text.slice(0, 300));\nconst report = JSON.parse(text.slice(start, end + 1));\nreturn [{ json: { report, search_result_urls: [...urls].slice(0, 200), reservation_id: $('Prompt bouwen').first().json.reservation_id } }];"
+      },
+      "name": "Rapport uitlezen",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1680,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8787/research/report",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Agent",
+              "value": "research"
+            }
+          ]
+        },
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}"
+      },
+      "name": "Rapport opslaan + ideeën aanmaken",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1920,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": "{{CRED:Toolbox agents}}"
+      }
+    },
+    {
+      "parameters": {},
+      "name": "Overslaan (genoeg ideeën)",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        720,
+        250
+      ]
+    }
+  ],
+  "connections": {
+    "Aangeroepen door CEO": {
+      "main": [
+        [
+          {
+            "node": "Research-context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Handmatig starten": {
+      "main": [
+        [
+          {
+            "node": "Research-context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Research-context": {
+      "main": [
+        [
+          {
+            "node": "Nieuwe ideeën nodig?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Nieuwe ideeën nodig?": {
+      "main": [
+        [
+          {
+            "node": "Budget reserveren",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Overslaan (genoeg ideeën)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Budget reserveren": {
+      "main": [
+        [
+          {
+            "node": "Prompt bouwen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prompt bouwen": {
+      "main": [
+        [
+          {
+            "node": "Claude + web search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude + web search": {
+      "main": [
+        [
+          {
+            "node": "Kosten afrekenen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Kosten afrekenen": {
+      "main": [
+        [
+          {
+            "node": "Rapport uitlezen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rapport uitlezen": {
+      "main": [
+        [
+          {
+            "node": "Rapport opslaan + ideeën aanmaken",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Amsterdam"
+  }
+}

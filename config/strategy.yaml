@@ -1,0 +1,22 @@
+# ─────────────────────────────────────────────────────────────────────────────
+#  STRATEGIE — keuzes van de eigenaar over WAT er gemaakt wordt.
+#  (Geld en veiligheid staan in policy.yaml.) Agents lezen dit, schrijven het nooit.
+# ─────────────────────────────────────────────────────────────────────────────
+version: 1
+
+market: international          # eigenaar 2026-12-10: Engels, internationaal
+language: en
+niche: null                    # nog niet gekozen → research vergelijkt niches en adviseert
+niche_candidates: []           # optioneel: niches die research in elk geval moet meenemen
+
+research:
+  ideas_per_run: 5             # max. aantal nieuwe ideeën (IDEA-jobs) per research-run
+  max_web_searches: 5          # per run (web search kost $0,01 per zoekopdracht)
+  model: claude-sonnet-5-5
+  avoid:                       # onderwerpen die we niet maken (claimrisico / platformbeleid)
+    - medical or health advice
+    - financial or investment advice
+    - legal advice
+    - politics and elections
+    - real people in a negative light
+    - copyrighted characters, music or footage

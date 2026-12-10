@@ -44,7 +44,15 @@ Live bijgehouden tijdens het bouwen. Nieuwste bovenaan.
 - ✅ Eigenaar-akkoord: Claude-route getest (kill-switch ±1 min open, daarna weer dicht). Sonnet 5.5 gaf een geldig JSON-dagplan (1 video, research: 3 niches vergelijken, escalatie: kies niche). Run-log: `data/logs/ceo-test-run.json`.
 - ✅ Schema getest: trigger tijdelijk op 01:20 gezet → n8n startte de workflow zelf (execution 5, mode trigger, success, route "geen productie"). Daarna terug op **08:00 Europe/Amsterdam**; workflow staat **actief**.
 - ℹ️ De CEO zag de afgesloten kalibratiejob als "afgewezen video". Onschuldig; afwijzingen krijgen later een reden mee zodat de CEO er echt van kan leren.
-- ⏳ Eigenaar: niche kiezen (de CEO zal dit escaleren).
+- ✅ Alles op GitHub: https://github.com/thimodj/ContentFactory (privé, branch `main`).
+
+### Research-agent
+- ✅ Eigenaar: video's in het **Engels, internationaal**; niche vrij laten onderzoeken → `config/strategy.yaml` (nieuw, eigenaar-bestand naast policy).
+- ✅ Claude-aanroepen uit n8n lopen nu ook via de Budget Guard: `POST /llm/reserve` (bovengrens uit `factory/llm_cost.py`: tokens + web search $0,01/zoekopdracht) → Claude → `POST /llm/settle` (exact uit `usage`; HTTP-fout → vrijgeven; onbekend → blijft meetellen).
+- ✅ `GET /research/context`, `POST /research/report`: rapport wordt gevalideerd (schema), ideeën alleen met een bron die echt in de zoekresultaten van die run zat, geen dubbele titels, max 5 per run; rapport in `data/research/`. Overslaan als ≥10 onbehandelde ideeën.
+- ✅ Workflow `02 · Research` (Claude Sonnet 5.5 + web_search_20260318, max 5 zoekopdrachten); CEO start research automatisch als het dagplan ≥1 video bevat. Setup-script ondersteunt `{{WF:naam}}`.
+- ✅ Gratis test met kill-switch dicht: gestopt bij "Budget reserveren" (KILL_SWITCH), Claude niet aangeroepen. 137 tests.
+- ⏳ Eigenaar: akkoord voor één echte research-run (kill-switch kort open, ±€0,10–0,30).
 
 ## 2026-12-09
 

@@ -23,12 +23,18 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
-from sqlalchemy import Engine
+from sqlalchemy import Engine, select
+
+from decimal import Decimal
 
 from . import DATA_DIR, POLICY_PATH, STOP_FILE
 from .agentlog import log_action
 from .budget import BudgetDenied, BudgetGuard
 from .ceo import compute_status, latest_plan, record_plan
+from .db import cost_ledger
+from .llm_cost import UnknownModel, actual_eur, estimate_eur
+from .money import to_micros
+from .research import ReportIn, build_context, load_strategy, process_report
 from .gateway import PaidCallGateway
 from .jobs import HUMAN, State, TransitionError, create_job, get_job, list_jobs, resume, transition
 from .policy import load_policy
@@ -89,6 +95,21 @@ class DagplanIn(BaseModel):
     focus: str = Field("", max_length=500)
     research_brief: str = Field("", max_length=2000)
     escalations: list[str] = Field(default_factory=list, max_length=5)
+
+
+class LlmReserveIn(BaseModel):
+    model: str = Field(pattern=r"^claude-[a-z0-9-]{3,60}$")
+    est_input_tokens: int = Field(ge=0, le=500_000)
+    max_output_tokens: int = Field(ge=1, le=64_000)
+    max_web_searches: int = Field(0, ge=0, le=20)
+    purpose: str = Field(max_length=64, pattern=r"^[a-z0-9_:-]+$")
+    job_id: str | None = None
+
+
+class LlmSettleIn(BaseModel):
+    reservation_id: str = Field(max_length=36)
+    usage: dict[str, Any] | None = None
+    http_status: int | None = Field(None, ge=100, le=599)
 
 
 # ── helpers ───────────────────────────────────────────────────────────────────
@@ -233,6 +254,61 @@ def create_app(
         log_action(engine, x_agent, "render_short", job_id=body.job_id,
                    outcome="ok" if res.qa.passed else "error", detail=out)
         return out
+
+    # ── Claude-aanroepen uit n8n: reserveren → aanroepen → afrekenen ──
+    @app.post("/llm/reserve")
+    def llm_reserve(body: LlmReserveIn, _: Annotated[str, Depends(agent_auth)], x_agent: Agent = "n8n") -> dict:
+        p, _h = policy_loader()
+        try:
+            est = estimate_eur(body.model, body.est_input_tokens, body.max_output_tokens,
+                               body.max_web_searches, p.fx.usd_to_eur)
+        except UnknownModel as e:
+            raise HTTPException(400, str(e)) from e
+        try:
+            res = guard.reserve("anthropic", body.model, est, job_id=body.job_id, purpose=body.purpose)
+        except BudgetDenied as e:
+            log_action(engine, x_agent, f"llm_reserve:{body.purpose}", outcome="denied", provider="anthropic",
+                       model=body.model, detail={"reason": str(e.reason), "message": str(e)})
+            raise HTTPException(403, {"denied": str(e.reason), "message": str(e)}) from e
+        return {"reservation_id": res.id, "estimate_eur": str(est.quantize(Decimal("0.0001")))}
+
+    @app.post("/llm/settle")
+    def llm_settle(body: LlmSettleIn, _: Annotated[str, Depends(agent_auth)], x_agent: Agent = "n8n") -> dict:
+        with engine.connect() as conn:
+            row = conn.execute(select(cost_ledger).where(cost_ledger.c.id == body.reservation_id)).mappings().first()
+        if row is None or row["provider"] != "anthropic":
+            raise HTTPException(404, "onbekende Claude-reservering")
+        if row["status"] != "reserved":
+            raise HTTPException(409, f"reservering is al '{row['status']}'")
+        p, _h = policy_loader()
+        if body.usage is not None:
+            try:
+                cost = actual_eur(row["model"], body.usage, p.fx.usd_to_eur)
+            except (UnknownModel, ValueError) as e:
+                raise HTTPException(400, str(e)) from e
+            guard.settle(body.reservation_id, cost, note="afgerekend op usage van de API")
+            log_action(engine, x_agent, f"llm_call:{row['purpose']}", provider="anthropic", model=row["model"],
+                       job_id=row["job_id"], input_tokens=body.usage.get("input_tokens"),
+                       output_tokens=body.usage.get("output_tokens"), cost_micros=to_micros(cost),
+                       detail={"reservation": body.reservation_id, "usage": body.usage})
+            return {"status": "settled", "eur": str(cost.quantize(Decimal("0.0001")))}
+        if body.http_status is not None and body.http_status >= 400:
+            # Anthropic factureert geen mislukte requests (foutstatus).
+            guard.release(body.reservation_id, note=f"Claude-aanroep mislukt (HTTP {body.http_status})")
+            log_action(engine, x_agent, f"llm_call:{row['purpose']}", outcome="error", provider="anthropic",
+                       model=row["model"], detail={"http_status": body.http_status})
+            return {"status": "released"}
+        # Geen usage en geen foutstatus (time-out/onbekend) → blijft staan en telt mee.
+        return {"status": "kept", "note": "kosten onbekend; reservering telt mee tot reconciliatie"}
+
+    # ── research ──
+    @app.get("/research/context")
+    def research_context(_: Annotated[str, Depends(agent_auth)]) -> dict:
+        return build_context(engine, load_strategy(), latest_plan(engine))
+
+    @app.post("/research/report")
+    def research_report(body: ReportIn, _: Annotated[str, Depends(agent_auth)]) -> dict:
+        return process_report(engine, load_strategy(), body, data_dir / "research")
 
     # ── CEO ──
     def _ceo_status() -> dict:

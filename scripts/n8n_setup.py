@@ -13,6 +13,7 @@ Gebruik:  .venv\\Scripts\\python scripts\\n8n_setup.py [--update]
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -66,6 +67,21 @@ def ensure_credentials(client: httpx.Client) -> dict[str, dict]:
     return out
 
 
+def _bind_workflows(obj, wf_ids: dict[str, str]):
+    """"{{WF:<naam>}}" → id van die workflow in n8n (None als hij nog niet bestaat)."""
+    if isinstance(obj, dict):
+        return {k: _bind_workflows(v, wf_ids) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_bind_workflows(v, wf_ids) for v in obj]
+    if isinstance(obj, str) and obj.startswith("{{WF:") and obj.endswith("}}"):
+        return wf_ids.get(obj[5:-2])
+    return obj
+
+
+def _has_unbound(obj) -> bool:
+    return "{{WF:" in json.dumps(obj, ensure_ascii=False)
+
+
 def _bind_credentials(obj, creds: dict[str, dict]):
     if isinstance(obj, dict):
         return {k: _bind_credentials(v, creds) for k, v in obj.items()}
@@ -81,23 +97,31 @@ def _bind_credentials(obj, creds: dict[str, dict]):
 
 
 def ensure_workflows(client: httpx.Client, creds: dict[str, dict], update: bool) -> None:
-    existing = {w["name"]: w for w in _all(client, "/workflows")}
-    for f in sorted((ROOT / "n8n" / "workflows").glob("*.json")):
-        wf = _bind_credentials(json.loads(f.read_text(encoding="utf-8")), creds)
-        if wf["name"] in existing:
-            wid = existing[wf["name"]]["id"]
+    existing = {w["name"]: w["id"] for w in _all(client, "/workflows")}
+    files = sorted((ROOT / "n8n" / "workflows").glob("*.json"))
+    raw = [json.loads(f.read_text(encoding="utf-8")) for f in files]
+    # Workflows zonder verwijzingen eerst, zodat {{WF:..}}-doelen al bestaan.
+    for wf_src in sorted(raw, key=_has_unbound):
+        refs = re.findall(r"\{\{WF:(.+?)\}\}", json.dumps(wf_src, ensure_ascii=False))
+        missing = [r for r in refs if r not in existing]
+        if missing:
+            raise SystemExit(f"workflow '{wf_src['name']}' verwijst naar onbekende workflow(s): {missing}")
+        wf = _bind_workflows(_bind_credentials(wf_src, creds), existing)
+        name = wf["name"]
+        if name in existing:
             if not update:
-                print(f"workflow '{wf['name']}': bestaat al (id {wid}; --update om bij te werken)")
+                print(f"workflow '{name}': bestaat al (id {existing[name]}; --update om bij te werken)")
                 continue
-            r = client.put(f"/workflows/{wid}", json=wf)
+            r = client.put(f"/workflows/{existing[name]}", json=wf)
             if r.status_code >= 300:
-                raise SystemExit(f"workflow '{wf['name']}' bijwerken mislukt: {r.status_code} {r.text[:300]}")
-            print(f"workflow '{wf['name']}': bijgewerkt (id {wid})")
+                raise SystemExit(f"workflow '{name}' bijwerken mislukt: {r.status_code} {r.text[:300]}")
+            print(f"workflow '{name}': bijgewerkt (id {existing[name]})")
             continue
         r = client.post("/workflows", json=wf)
         if r.status_code >= 300:
-            raise SystemExit(f"workflow '{wf['name']}' aanmaken mislukt: {r.status_code} {r.text[:300]}")
-        print(f"workflow '{wf['name']}': aangemaakt (id {r.json()['id']})")
+            raise SystemExit(f"workflow '{name}' aanmaken mislukt: {r.status_code} {r.text[:300]}")
+        existing[name] = r.json()["id"]
+        print(f"workflow '{name}': aangemaakt (id {existing[name]})")
 
 
 def main() -> None:

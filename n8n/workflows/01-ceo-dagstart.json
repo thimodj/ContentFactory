@@ -210,6 +210,55 @@
       "credentials": {
         "httpHeaderAuth": "{{CRED:Toolbox agents}}"
       }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "vids",
+              "leftValue": "={{ $json.videos_today }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Research nodig?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "source": "database",
+        "workflowId": "{{WF:02 · Research}}",
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "name": "Research starten",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1,
+      "position": [
+        1680,
+        0
+      ]
     }
   ],
   "connections": {
@@ -295,6 +344,29 @@
             "index": 0
           }
         ]
+      ]
+    },
+    "Dagplan vastleggen": {
+      "main": [
+        [
+          {
+            "node": "Research nodig?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Research nodig?": {
+      "main": [
+        [
+          {
+            "node": "Research starten",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
       ]
     }
   },

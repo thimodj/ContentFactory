@@ -53,3 +53,16 @@ Elke beslissing: datum, besluit, waarom, wanneer herzien.
 - **Besluit:** de adapter accepteert alleen parameters die `hf model get <model>` noemt; CLI-opties (`workspace`, `json`, …) nooit. Mediaparameters (schema-type `object`/media-namen) alleen als pad binnen `data/` of als upload-id; gewone tekstparameters mogen geen bestandspad zijn. Waarden gaan als `--naam=waarde` naar de CLI; job-id's worden gecontroleerd vóór `wait`.
 - **Waarom:** de CLI uploadt lokale paden automatisch naar Higgsfield. Zonder deze controle kan een (door een LLM aangestuurde) agent elk bestand van de pc laten uploaden. Gevonden door automatische security-review.
 - **Herzien:** als de CLI een andere manier van media-uploads krijgt.
+
+## 2026-12-10 — Markt en niche
+- **Besluit (eigenaar):** video's in het Engels voor een internationaal publiek. Niche nog niet gekozen: de research-agent vergelijkt er 3 en adviseert; de eigenaar beslist (`config/strategy.yaml`).
+
+## 2026-12-10 — Claude-aanroepen uit n8n ook via de Budget Guard
+- **Besluit:** n8n reserveert vóór elke Claude-aanroep via de toolbox (`/llm/reserve`) en rekent daarna af op de echte `usage` (`/llm/settle`). Prijzen in `factory/llm_cost.py`.
+- **Waarom:** de spend limit in de Anthropic Console is een vangnet achteraf; zo telt Claude mee in dag-, maand- en providerplafonds en werkt de kill-switch ook voor tekst.
+- **Beperking:** de CEO-dagstart (≈1 cent) gebruikt dit nog niet; volgt. De toolbox vertrouwt de usage die n8n doorgeeft.
+- **Herzien:** bij prijswijzigingen (bron: platform.claude.com/docs/en/about-claude/pricing).
+
+## 2026-12-10 — Research alleen met echte bronnen
+- **Besluit:** een idee wordt alleen een job als minstens één bron-URL letterlijk in de web-search-resultaten van díe run zat.
+- **Waarom:** voorkomt verzonnen "trends" en verzonnen bronnen; basis voor claim-check later.
