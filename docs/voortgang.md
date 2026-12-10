@@ -41,7 +41,9 @@ Live bijgehouden tijdens het bouwen. Nieuwste bovenaan.
 - ✅ `factory/ceo.py` + `GET /ceo/status`, `POST/GET /ceo/dagplan`: deterministische grenzen (noodstop, kill-switch, onverrekende reserveringen, ≥3 wachtend op goedkeuring, budget per video, dagmaximum). Claude's voorstel wordt server-side begrensd en gelogd. 123 tests.
 - ✅ Workflow `01 · CEO dagstart` (08:00 + handmatig): status → bij `go` Claude Sonnet 5.5 (adaptive, effort low) → JSON-dagplan → toolbox; anders "geen productie" + blokkades als escalaties, **zonder** Claude-call.
 - ✅ Getest (productie dicht): route "geen productie" werkt, dagplan vastgelegd. Kalibratiejob afgesloten (REJECTED) zodat hij niet als video meetelt.
-- ⏳ Eigenaar: akkoord voor één test van de Claude-route (kill-switch kort open, ±1 cent) en voor het aanzetten van het dagelijkse schema.
+- ✅ Eigenaar-akkoord: Claude-route getest (kill-switch ±1 min open, daarna weer dicht). Sonnet 5.5 gaf een geldig JSON-dagplan (1 video, research: 3 niches vergelijken, escalatie: kies niche). Run-log: `data/logs/ceo-test-run.json`.
+- ✅ Schema getest: trigger tijdelijk op 01:20 gezet → n8n startte de workflow zelf (execution 5, mode trigger, success, route "geen productie"). Daarna terug op **08:00 Europe/Amsterdam**; workflow staat **actief**.
+- ℹ️ De CEO zag de afgesloten kalibratiejob als "afgewezen video". Onschuldig; afwijzingen krijgen later een reden mee zodat de CEO er echt van kan leren.
 - ⏳ Eigenaar: niche kiezen (de CEO zal dit escaleren).
 
 ## 2026-12-09

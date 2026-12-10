@@ -7,7 +7,7 @@
 version: 1
 
 # Kill-switch. false = géén enkele betaalde aanroep mogelijk (gratis/mock wel).
-production_enabled: false   # weer dicht na geslaagde kalibratierun 2026-12-10; open zodra n8n-workflows klaar zijn
+production_enabled: false   # dicht na geslaagde test CEO-Claude-route 2026-12-10
 
 timezone: Europe/Amsterdam   # dag- en maandgrenzen voor budgetten
 
