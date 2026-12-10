@@ -32,7 +32,10 @@ Live bijgehouden tijdens het bouwen. Nieuwste bovenaan.
 - ✅ `scripts/n8n_setup.py` (idempotent): credential **Toolbox agents** (Header Auth, agents-token, alleen bruikbaar naar `host.docker.internal`) + workflows uit `n8n/workflows/*.json`.
 - ✅ Workflow `00 · Toolbox budgetcheck` aangemaakt en uitgevoerd (via `n8n execute` in de container): n8n leest de echte budgetstatus.
 - ℹ️ Workflow handmatig testen vanuit de container: `docker exec -e N8N_RUNNERS_BROKER_PORT=5690 -e N8N_PORT=5691 -e QUEUE_HEALTH_CHECK_PORT=5692 content-factory-n8n-1 n8n execute --id <id>` (anders botst de task-broker-poort met de draaiende n8n).
-- ⏳ Volgende: toolbox-API als vaste dienst (start nu alleen in een Claude-sessie); Anthropic-credential in n8n (eigenaar, met spend limit); workflow 0 CEO-dagstart.
+- ✅ Toolbox-API als vaste dienst: snelkoppeling in de Opstartmap (`scripts/install_autostart.ps1`) start `scripts/toolbox_service.py` zonder venster bij elke login; log in `data/logs/toolbox-api.log`; dubbele start stopt vanzelf. Docker Desktop start al bij login; n8n herstart mee (`restart: unless-stopped`).
+- ✅ Eerste git-commit (`ddcdc1b`); git-identiteit alleen voor dit project ingesteld.
+- ⏳ Eigenaar: Anthropic-API-sleutel met harde spend limit in de Anthropic Console → credential in n8n.
+- ⏳ Daarna: workflow 0 CEO-dagstart.
 
 ## 2026-12-09
 
