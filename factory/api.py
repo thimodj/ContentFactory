@@ -14,7 +14,6 @@ Docs:   http://localhost:8787/docs
 # create_app() als echte objecten zien, niet als strings.
 import hmac
 import json
-import re
 import secrets
 from collections.abc import Callable
 from pathlib import Path
@@ -68,15 +67,12 @@ class RenderIn(BaseModel):
 
 
 _JOB_TYPE = r"^[a-z0-9_]{2,64}$"
-_PARAM_KEY = re.compile(r"^[a-z0-9_]{1,64}$")
-_UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
-MEDIA_KEYS = {"image", "video", "audio", "start_image", "end_image",
-              "image_references", "video_references", "audio_references"}
 
 
 class HiggsfieldQuoteIn(BaseModel):
     model: str = Field(pattern=_JOB_TYPE, description="Higgsfield job_type, bijv. kling3_0_turbo")
-    params: dict[str, Any] = Field(default_factory=dict)
+    params: dict[str, Any] = Field(default_factory=dict,
+                                   description="alleen parameters uit `hf model get <model>`; media als pad binnen data/")
 
 
 class HiggsfieldGenerateIn(HiggsfieldQuoteIn):
@@ -96,34 +92,6 @@ def safe_data_path(p: str, base: Path = DATA_DIR) -> Path:
     return path
 
 
-def clean_hf_params(params: dict[str, Any], data_dir: Path) -> dict[str, Any]:
-    """Parameters controleren. Media mogen alleen uit data/ komen (de CLI uploadt lokale
-    paden automatisch naar Higgsfield) of een Higgsfield-upload-id (UUID) zijn."""
-    out: dict[str, Any] = {}
-    for key, value in params.items():
-        if not _PARAM_KEY.match(key):
-            raise HTTPException(400, f"ongeldige parameternaam: {key!r}")
-        if key in MEDIA_KEYS:
-            values = value if isinstance(value, list) else [value]
-            resolved = []
-            for v in values:
-                if not isinstance(v, str):
-                    raise HTTPException(400, f"{key}: verwacht pad binnen data/ of upload-id")
-                if _UUID.match(v):
-                    resolved.append(v)
-                    continue
-                path = safe_data_path(v, data_dir)
-                if not path.is_file():
-                    raise HTTPException(400, f"{key}: bestand niet gevonden: {v}")
-                resolved.append(str(path))
-            out[key] = resolved if isinstance(value, list) else resolved[0]
-        elif isinstance(value, (str, int, float, bool)) or value is None:
-            out[key] = value
-        else:
-            raise HTTPException(400, f"{key}: alleen tekst, getal of ja/nee toegestaan")
-    return out
-
-
 def create_app(
     engine: Engine,
     *,
@@ -138,7 +106,8 @@ def create_app(
     if not tokens.get("agents") or not tokens.get("approval"):
         raise RuntimeError("API-tokens ontbreken. Maak ze aan met: python -m factory api-token init")
     guard = BudgetGuard(engine, policy_loader, stop_file=stop_file)
-    providers = providers if providers is not None else {"higgsfield": HiggsfieldProvider()}
+    # Media-uploads naar Higgsfield alleen uit data_dir (controle zit in de adapter zelf).
+    providers = providers if providers is not None else {"higgsfield": HiggsfieldProvider(media_root=data_dir)}
     gateway = PaidCallGateway(engine, guard, policy_loader, providers)
     app = FastAPI(title="Content Factory Toolbox", version="0.1.0",
                   description="Gereedschap voor de n8n-agents, met Budget Guard.")
@@ -263,9 +232,8 @@ def create_app(
         hf = providers.get("higgsfield")
         if not isinstance(hf, HiggsfieldProvider):
             raise HTTPException(503, "Higgsfield-adapter niet beschikbaar")
-        params = clean_hf_params(body.params, data_dir)
         try:
-            credits = hf.quote_credits(body.model, params)
+            credits = hf.quote_credits(body.model, body.params)
         except HiggsfieldNotSubmitted as e:
             raise HTTPException(400, str(e)) from e
         except HiggsfieldError as e:
@@ -283,8 +251,7 @@ def create_app(
             get_job(engine, body.job_id)
         except KeyError as e:
             raise HTTPException(404, str(e)) from e
-        params = clean_hf_params(body.params, data_dir)
-        request = {"params": params, "wait_timeout": f"{body.wait_timeout_minutes}m"}
+        request = {"params": body.params, "wait_timeout": f"{body.wait_timeout_minutes}m"}
         try:
             res = gateway.call("higgsfield", body.model, request, agent=x_agent,
                                job_id=body.job_id, purpose=body.purpose)

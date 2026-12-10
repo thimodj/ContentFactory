@@ -22,6 +22,13 @@ HF_LINE = "  higgsfield: {enabled: true, paid: true, monthly_cap_eur: 8, allowed
 REQ = {"params": {"prompt": "slow push-in", "duration": 5, "aspect_ratio": "9:16"}, "wait_timeout": "1m"}
 
 
+SCHEMA = {"params": [{"name": "prompt", "type": "string"}, {"name": "duration", "type": "integer"},
+                     {"name": "aspect_ratio", "type": "string"}, {"name": "resolution", "type": "string"},
+                     {"name": "start_image", "type": "object|null"}, {"name": "image_references", "type": "array"},
+                     {"name": "input_frame", "type": "object"}, {"name": "style", "type": "string"},
+                     {"name": "flag", "type": "boolean"}]}
+
+
 class FakeCli:
     def __init__(self, credits=7.5, create=None, wait=None, cost_rc=0, create_rc=0, wait_rc=0):
         self.calls: list[list[str]] = []
@@ -32,6 +39,8 @@ class FakeCli:
 
     def __call__(self, args, timeout_s):
         self.calls.append(args)
+        if args[:2] == ["model", "get"]:
+            return CliResult(0, json.dumps(SCHEMA), "")
         sub = args[1]
         if sub == "cost":
             return CliResult(self.cost_rc, json.dumps({"credits": self.credits}), "Error: Unknown params: x")
@@ -42,7 +51,7 @@ class FakeCli:
         raise AssertionError(args)
 
     def subcommands(self):
-        return [a[1] for a in self.calls]
+        return [a[1] for a in self.calls if a[0] == "generate"]
 
 
 @pytest.fixture
@@ -57,9 +66,11 @@ def gw(engine, guard, policy, cli):
 
 def test_params_to_args():
     assert params_to_args({"prompt": "a b", "duration": 5, "x": None, "flag": True}) == [
-        "--prompt", "a b", "--duration", "5", "--flag", "true"]
-    with pytest.raises(ValueError):
+        "--prompt=a b", "--duration=5", "--flag=true"]
+    with pytest.raises(HiggsfieldNotSubmitted):
         params_to_args({"bad name; rm": 1})
+    with pytest.raises(HiggsfieldNotSubmitted):
+        params_to_args({"workspace": "x"})
 
 
 def test_success_settles_exact_credits_not_margin(engine, guard, hf_policy):
@@ -68,11 +79,13 @@ def test_success_settles_exact_credits_not_margin(engine, guard, hf_policy):
     res = gw(engine, guard, hf_policy, cli).call("higgsfield", "kling3_0_turbo", REQ, agent="video_production",
                                                 job_id="j1", purpose="clip")
     assert cli.subcommands() == ["cost", "create", "wait"]
+    assert cli.calls[0][:2] == ["model", "get"]
     assert res.output["job_id"] == "job-123" and res.output["urls"] == ["https://cdn.example/v.mp4"]
     assert res.meta["credits"] == "7.5"
     assert guard.status()["month_committed_micros"] == 300_000  # 7,5 × €0,04 exact, zonder marge
     assert recent(engine, 1)[0]["outcome"] == "ok"
     assert all("--json" in c for c in cli.calls)
+    assert "--prompt=slow push-in" in cli.calls[1]
 
 
 @pytest.mark.parametrize("change", [
@@ -166,7 +179,7 @@ def test_create_returning_list_and_urls_list(engine, guard, hf_policy):
                                                    "urls": ["https://a/1.png", "https://a/2.png"]})
     res = gw(engine, guard, hf_policy, cli).call("higgsfield", "kling3_0_turbo", REQ, agent="a")
     assert res.output["job_id"] == "job-9" and res.output["urls"] == ["https://a/1.png", "https://a/2.png"]
-    assert cli.calls[2][:3] == ["generate", "wait", "job-9"]
+    assert [c for c in cli.calls if c[1] == "wait"][0][:3] == ["generate", "wait", "job-9"]
 
 
 # ── toolbox-API ───────────────────────────────────────────────────────────────
@@ -196,7 +209,8 @@ def api(engine, hf_policy, stop_file, tmp_path):
 
     app = create_app(engine, tokens={"agents": "agent-token", "approval": "approval-token"},
                      policy_loader=hf_policy, stop_file=stop_file, data_dir=data,
-                     providers={"higgsfield": HiggsfieldProvider(runner=cli)}, downloader=fake_download)
+                     providers={"higgsfield": HiggsfieldProvider(runner=cli, media_root=data)},
+                     downloader=fake_download)
     with TestClient(app) as c:
         c.cli, c.data, c.downloads, c.policy = cli, data, downloads, hf_policy
         c.job = create_job(engine, "Testvideo over iets")
@@ -217,8 +231,8 @@ def test_api_generate_downloads_into_job_folder(api, guard):
     assert r.status_code == 200, r.text
     out = r.json()
     assert out["credits"] == "7.5" and out["files"] == [f"jobs/{api.job}/higgsfield/job-123_0.mp4"]
-    create = api.cli.calls[1]
-    assert create[create.index("--start_image") + 1] == str((api.data / "img" / "a.png").resolve())
+    create = [c for c in api.cli.calls if c[1] == "create"][0]
+    assert f"--start_image={(api.data / 'img' / 'a.png').resolve()}" in create
     assert guard.status()["month_committed_micros"] == 300_000
 
 
@@ -236,11 +250,16 @@ def test_api_generate_denied_by_policy(api):
     {"image_references": ["img/a.png", "img/bestaat-niet.png"]},
     {"prompt": {"nested": 1}},
     {"bad-key": 1},
+    {"unknown_param": "x"},                         # niet in modelschema
+    {"workspace": "abc"},                           # CLI-optie
+    {"input_frame": "C:/Users/thimo/geheim.pdf"},   # media volgens schema, naam niet in vaste lijst
+    {"style": "C:/Users/thimo/geheim.pdf"},         # pad in gewone tekstparameter
+    {"style": "../../geheim.pdf"},
 ])
 def test_api_rejects_unsafe_params(api, params):
     r = api.post("/generate/higgsfield/quote", headers=AG, json={"model": "kling3_0_turbo", "params": params})
     assert r.status_code == 400, r.text
-    assert api.cli.calls == []
+    assert api.cli.subcommands() == []  # niets naar generate (dus ook geen upload)
 
 
 def test_api_requires_token(api):
@@ -254,7 +273,31 @@ def test_api_unknown_job_404(api):
 
 
 def test_list_params_repeat_flag():
-    assert params_to_args({"image_references": ["a", "b"]}) == ["--image_references", "a", "--image_references", "b"]
+    assert params_to_args({"image_references": ["a", "b"]}) == ["--image_references=a", "--image_references=b"]
+
+
+def test_value_that_looks_like_option_stays_a_value(tmp_path):
+    cli = FakeCli()
+    HiggsfieldProvider(runner=cli, media_root=tmp_path).quote_credits("kling3_0_turbo", {"prompt": "--json --workspace x"})
+    assert "--prompt=--json --workspace x" in cli.calls[1]
+
+
+def test_media_uuid_and_data_path_allowed(tmp_path):
+    (tmp_path / "a.png").write_bytes(b"x")
+    cli = FakeCli()
+    uid = "7e15cb8d-8691-4002-8a19-e780096d2213"
+    HiggsfieldProvider(runner=cli, media_root=tmp_path).quote_credits(
+        "kling3_0_turbo", {"prompt": "x", "input_frame": "a.png", "image_references": [uid]})
+    assert f"--input_frame={(tmp_path / 'a.png').resolve()}" in cli.calls[1]
+    assert f"--image_references={uid}" in cli.calls[1]
+
+
+def test_unexpected_job_id_not_passed_to_cli(engine, guard, hf_policy):
+    cli = FakeCli(create=["--workspace=evil"])
+    with pytest.raises(HiggsfieldError):
+        gw(engine, guard, hf_policy, cli).call("higgsfield", "kling3_0_turbo", REQ, agent="a")
+    assert "wait" not in cli.subcommands()
+    assert guard.status()["open_reservations"] == 1  # job bestond mogelijk → telt mee
 
 
 def test_download_only_https(tmp_path):

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import urllib.parse
@@ -33,6 +34,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from .. import DATA_DIR
 from ..policy import Policy
 from .base import Provider, ProviderResult
 
@@ -82,17 +84,35 @@ def subprocess_runner(args: list[str], timeout_s: float) -> CliResult:
     return CliResult(p.returncode, p.stdout, p.stderr)
 
 
+PARAM_KEY = re.compile(r"^[a-z0-9_]{1,64}$")
+UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+JOB_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
+# Opties van de CLI zelf: nooit als modelparameter doorgeven, ook niet als een model zo'n naam zou hebben.
+RESERVED_KEYS = {"json", "no_color", "help", "version", "wait", "wait_timeout", "wait_interval",
+                 "timeout", "interval", "quiet", "workspace", "config", "output"}
+# Mediaparameters: de CLI uploadt lokale paden hierin automatisch naar Higgsfield.
+MEDIA_KEYS = {"image", "video", "audio", "start_image", "end_image", "medias",
+              "image_references", "video_references", "audio_references"}
+_MEDIA_SUFFIXES = ("_image", "_images", "_video", "_videos", "_audio", "_references", "_media", "_medias")
+_PATHLIKE = re.compile(r"^([A-Za-z]:|[\\/]|~|\.\.?[\\/])|[\\/]\.\.([\\/]|$)")
+
+
+def is_media_param(name: str, type_: str) -> bool:
+    return "object" in type_ or name in MEDIA_KEYS or name.endswith(_MEDIA_SUFFIXES)
+
+
 def params_to_args(params: dict[str, Any]) -> list[str]:
+    """`--naam=waarde`: een waarde kan zo nooit als losse CLI-optie gelezen worden."""
     args: list[str] = []
     for key, value in params.items():
-        if not key.replace("_", "").isalnum():
-            raise ValueError(f"ongeldige parameternaam: {key!r}")
+        if not PARAM_KEY.match(key) or key in RESERVED_KEYS:
+            raise HiggsfieldNotSubmitted(f"ongeldige parameternaam: {key!r}")
         if value is None:
             continue
         for v in value if isinstance(value, list) else [value]:  # lijst → vlag herhalen
             if isinstance(v, bool):
                 v = "true" if v else "false"
-            args += [f"--{key}", str(v)]
+            args.append(f"--{key}={v}")
     return args
 
 
@@ -183,9 +203,12 @@ def _created_job_id(data: Any) -> str:
 class HiggsfieldProvider(Provider):
     name = "higgsfield"
 
-    def __init__(self, runner: Runner = subprocess_runner, cli_timeout_s: float = 120):
+    def __init__(self, runner: Runner = subprocess_runner, cli_timeout_s: float = 120,
+                 media_root: Path = DATA_DIR):
         self._run = runner
         self._cli_timeout_s = cli_timeout_s
+        self._media_root = Path(media_root).resolve()
+        self._schemas: dict[str, dict[str, str]] = {}
         # (model, params-json) → (credits, euro per credit) uit de laatste quote: afrekenen is exact.
         self._quoted: dict[tuple[str, str], tuple[Decimal, Decimal]] = {}
 
@@ -206,9 +229,61 @@ class HiggsfieldProvider(Provider):
         except json.JSONDecodeError as e:
             raise HiggsfieldError(f"geen geldige JSON van Higgsfield: {r.stdout[:200]!r}") from e
 
+    def schema(self, model: str) -> dict[str, str]:
+        """Parameternaam → type, uit `model get` (gratis, gecachet per proces)."""
+        if not PARAM_KEY.match(model):
+            raise HiggsfieldNotSubmitted(f"ongeldige modelnaam: {model!r}")
+        if model not in self._schemas:
+            data = self._json(["model", "get", model])
+            params = data.get("params") if isinstance(data, dict) else None
+            if not isinstance(params, list):
+                raise HiggsfieldError(f"geen parameterschema voor {model}")
+            self._schemas[model] = {str(p["name"]): str(p.get("type", "")) for p in params
+                                    if isinstance(p, dict) and "name" in p}
+        return self._schemas[model]
+
+    def _media_value(self, key: str, v: Any) -> str:
+        if not isinstance(v, str):
+            raise HiggsfieldNotSubmitted(f"{key}: verwacht pad binnen data/ of upload-id")
+        if UUID_RE.match(v):
+            return v
+        path = Path(v)
+        path = (self._media_root / path).resolve() if not path.is_absolute() else path.resolve()
+        if not path.is_relative_to(self._media_root):
+            raise HiggsfieldNotSubmitted(f"{key}: pad buiten data/: {v}")
+        if not path.is_file():
+            raise HiggsfieldNotSubmitted(f"{key}: bestand niet gevonden: {v}")
+        return str(path)
+
+    def prepare_params(self, model: str, params: dict[str, Any]) -> dict[str, Any]:
+        """Alleen parameters uit het modelschema. Media uitsluitend uit data/ (of upload-id):
+        de CLI uploadt lokale paden automatisch, dus anders kan elk bestand van de pc weglekken."""
+        schema = self.schema(model)
+        out: dict[str, Any] = {}
+        for key, value in params.items():
+            if not PARAM_KEY.match(key) or key in RESERVED_KEYS:
+                raise HiggsfieldNotSubmitted(f"ongeldige parameternaam: {key!r}")
+            if key not in schema:
+                raise HiggsfieldNotSubmitted(f"{model} kent parameter '{key}' niet")
+            if value is None:
+                continue
+            values = value if isinstance(value, list) else [value]
+            if is_media_param(key, schema[key]):
+                resolved = [self._media_value(key, v) for v in values]
+            else:
+                for v in values:
+                    if not isinstance(v, (str, int, float, bool)):
+                        raise HiggsfieldNotSubmitted(f"{key}: alleen tekst, getal of ja/nee")
+                    if isinstance(v, str) and key != "prompt" and _PATHLIKE.search(v):
+                        raise HiggsfieldNotSubmitted(f"{key}: bestandspad niet toegestaan")
+                resolved = values
+            out[key] = resolved if isinstance(value, list) else resolved[0]
+        return out
+
     def quote_credits(self, model: str, params: dict[str, Any]) -> Decimal:
         """Exacte prijs in credits (gratis; maakt geen job aan)."""
-        data = self._json(["generate", "cost", model, *params_to_args(params)])
+        prepared = self.prepare_params(model, params)
+        data = self._json(["generate", "cost", model, *params_to_args(prepared)])
         try:
             credits = Decimal(str(data["credits"]))
         except (KeyError, TypeError, ArithmeticError) as e:
@@ -241,10 +316,15 @@ class HiggsfieldProvider(Provider):
             raise HiggsfieldNotSubmitted("geen kostenquote voor deze aanvraag; niet uitgevoerd")
         credits, eur_per_credit = quote
 
-        job_id = _created_job_id(self._json(["generate", "create", model, *params_to_args(params)]))
+        prepared = self.prepare_params(model, params)
+        job_id = _created_job_id(self._json(["generate", "create", model, *params_to_args(prepared)]))
+        if not JOB_ID_RE.match(job_id):
+            raise HiggsfieldError(f"job aangemaakt maar onverwacht id-formaat: {job_id[:80]!r}")
 
         wait = str(request.get("wait_timeout", "20m"))
-        job = _first_job(self._json(["generate", "wait", job_id, "--timeout", wait, "--quiet"],
+        if not re.fullmatch(r"\d{1,3}[smh]", wait):
+            wait = "20m"
+        job = _first_job(self._json(["generate", "wait", job_id, f"--timeout={wait}", "--quiet"],
                                     timeout_s=_parse_duration_s(wait) + 60))
         status = str(job.get("status", "")).lower()
         if status in DONE_BAD:

@@ -48,3 +48,8 @@ Elke beslissing: datum, besluit, waarom, wanneer herzien.
 - **Besluit:** toegestaan zijn `kling4_0` (hoofdclips), `kling_4_0_flash` (standaard), `seedance_2_0_mini` (goedkope B-roll), `nano_banana_3` (beelden, 2k), `gpt_image_2_6` (beelden met tekst).
 - **Waarom:** de nieuwste generaties binnen het per-call-plafond van €1 (incl. 20% marge ≈ 23 credits). Veo 3.1 (32 cr) en Seedance 2.5 (35 cr) passen niet. Gekozen op prijs en generatie, niet op een eigen kwaliteitsvergelijking.
 - **Herzien:** na de eerste echte video's (kwaliteit per model naast elkaar leggen) of als het per-call-plafond verandert.
+
+## 2026-12-10 — Higgsfield-parameters alleen volgens modelschema
+- **Besluit:** de adapter accepteert alleen parameters die `hf model get <model>` noemt; CLI-opties (`workspace`, `json`, …) nooit. Mediaparameters (schema-type `object`/media-namen) alleen als pad binnen `data/` of als upload-id; gewone tekstparameters mogen geen bestandspad zijn. Waarden gaan als `--naam=waarde` naar de CLI; job-id's worden gecontroleerd vóór `wait`.
+- **Waarom:** de CLI uploadt lokale paden automatisch naar Higgsfield. Zonder deze controle kan een (door een LLM aangestuurde) agent elk bestand van de pc laten uploaden. Gevonden door automatische security-review.
+- **Herzien:** als de CLI een andere manier van media-uploads krijgt.
