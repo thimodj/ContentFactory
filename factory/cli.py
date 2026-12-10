@@ -10,7 +10,7 @@ import getpass
 import sys
 from decimal import Decimal
 
-from . import POLICY_PATH, STOP_FILE
+from . import DATA_DIR, POLICY_PATH, STOP_FILE
 from .budget import BudgetGuard
 from .db import init_db, make_engine
 from .jobs import HUMAN, State, create_job, list_jobs, transition
@@ -99,6 +99,35 @@ def cmd_job_list(a, engine) -> None:  # noqa: ANN001
 def cmd_job_approve(a, engine) -> None:  # noqa: ANN001
     transition(engine, a.job_id, State.SCHEDULED, actor=HUMAN, note=a.note)
     print("Goedgekeurd → SCHEDULED")
+
+
+def cmd_review(_a, engine) -> None:  # noqa: ANN001
+    import os
+
+    from .review import build_page, pending
+
+    jobs = pending(engine)
+    if not jobs:
+        print("Geen video's die op goedkeuring wachten.")
+        return
+    for job in jobs:
+        page = build_page(DATA_DIR, job)
+        print(f"\n{job['title']}\n  overzicht: {page}")
+        if hasattr(os, "startfile"):
+            os.startfile(page)  # noqa: S606 — lokaal bestand dat we net zelf schreven
+        while True:
+            ans = input("  Goedkeuren? [j]a / [n]ee / [o]verslaan: ").strip().lower()
+            if ans in {"j", "ja"}:
+                transition(engine, job["id"], State.SCHEDULED, actor=HUMAN, note="goedgekeurd via review")
+                print("  ✔ goedgekeurd → SCHEDULED")
+                break
+            if ans in {"n", "nee"}:
+                note = input("  Reden (helpt de CEO leren): ").strip() or "afgewezen via review"
+                transition(engine, job["id"], State.REJECTED, actor=HUMAN, note=note[:500])
+                print("  ✘ afgewezen")
+                break
+            if ans in {"o", "overslaan"}:
+                break
 
 
 def cmd_job_reject(a, engine) -> None:  # noqa: ANN001
@@ -191,6 +220,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--note")
     r.set_defaults(fn=cmd_budget_reconcile)
 
+    sub.add_parser("review", help="video's beoordelen die op jouw goedkeuring wachten").set_defaults(fn=cmd_review)
     sub.add_parser("stop", help="NOODSTOP: blokkeer alle betaalde calls").set_defaults(fn=cmd_stop)
     sub.add_parser("resume", help="noodstop opheffen").set_defaults(fn=cmd_resume)
 

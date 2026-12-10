@@ -15,6 +15,7 @@ Docs:   http://localhost:8787/docs
 import hmac
 import json
 import secrets
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any
@@ -34,6 +35,7 @@ from .ceo import compute_status, latest_plan, record_plan
 from .db import cost_ledger
 from .llm_cost import UnknownModel, actual_eur, estimate_eur
 from .money import to_micros
+from .production import ProductionError, pick_job, produce
 from .scriptwriter import SubmitIn, next_job, submit_script
 from .research import (ReportIn, SourcesUnavailable, build_context, claim_sources, load_strategy,
                        process_report, store_sources)
@@ -359,6 +361,36 @@ def create_app(
                                  per_job_cap_eur=p.budget.per_job_cap_eur, model=row["model"])
         except (KeyError, TransitionError) as e:
             raise HTTPException(409, str(e)) from e
+
+    # ── productie (betaalde beelden + lokale render), één tegelijk ──
+    produce_lock = threading.Lock()
+
+    @app.post("/produce/next")
+    def produce_next(_: Annotated[str, Depends(agent_auth)], job_id: str | None = None) -> dict:
+        if not produce_lock.acquire(blocking=False):
+            raise HTTPException(409, "er loopt al een productie")
+        try:
+            if job_id:
+                try:
+                    job = get_job(engine, job_id)
+                except KeyError as e:
+                    raise HTTPException(404, str(e)) from e
+            else:
+                job = pick_job(engine)
+            if job is None:
+                return {"job_id": None, "status": "nothing_to_do"}
+            if render_fn is None:
+                from .media.pipeline import build_short as fn
+            else:
+                fn = render_fn
+            try:
+                out = produce(engine, job["id"], gateway=gateway, downloader=downloader, render_fn=fn,
+                              data_dir=data_dir)
+            except (ProductionError, TransitionError) as e:
+                raise HTTPException(409, str(e)) from e
+            return {"job_id": job["id"], "title": job["title"], "status": out.status, **out.detail}
+        finally:
+            produce_lock.release()
 
     # ── CEO ──
     def _ceo_status() -> dict:

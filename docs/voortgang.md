@@ -101,3 +101,10 @@ Live bijgehouden tijdens het bouwen. Nieuwste bovenaan.
 - Plan A–G opgeslagen (`docs/plan-v1.md`), beslissingen (`docs/decisions.md`).
 - Policy, database, Budget Guard, Paid Call Gateway, job-state-machine, auditlog, secrets, CLI.
 - 42 tests geslaagd (incl. 20 gelijktijdige reserveringen → precies 5 toegestaan).
+
+### Productie + beoordeling
+- ✅ `factory/production.py` + `POST /produce/next`: SCRIPT_QA → ASSETS → per scène één beeld (nano_banana_3, 9:16, 2k) via de Budget Guard → lokale voice-over/captions/render (scèneduur naar aantal woorden, motion uit het script) → media-QA → AWAITING_APPROVAL. Al gemaakte beelden worden bij hervatten niet opnieuw betaald. Eén productie tegelijk.
+- ✅ Fouten: budget → BLOCKED_BUDGET; Higgsfield/download → FAILED_RETRYABLE; QA niet OK → één gratis herrender, daarna FAILED.
+- ✅ `python -m factory review`: overzichtspagina per video (video, post-tekst, beweringen met bronnen, QA, scènes) in de browser; ja/nee in de terminal, reden bij afwijzen wordt vastgelegd.
+- ✅ Workflow `04 · Productie`; CEO-keten: Research → Script → Productie. 152 tests.
+- ⏳ Eigenaar: akkoord voor de eerste echte productie (Geminiden-video, 7 beelden ±€0,19).

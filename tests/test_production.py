@@ -1,0 +1,140 @@
+import json
+from decimal import Decimal
+
+import pytest
+from fastapi.testclient import TestClient
+
+from factory.api import create_app
+from factory.jobs import State, create_job, get_job, resume, transition
+from factory.media.pipeline import ShortResult
+from factory.media.qa import QAIssue, QAReport
+from factory.providers.base import Provider, ProviderResult
+from factory.providers.higgsfield import HiggsfieldError
+
+AG = {"Authorization": "Bearer agent-token", "X-Agent": "producer"}
+HF = "  higgsfield: {enabled: true, paid: true, monthly_cap_eur: 8, allowed_models: [nano_banana_3], eur_per_credit: 0.036}\n"
+
+
+class FakeImages(Provider):
+    def __init__(self):
+        self.calls, self.fail_at = [], None
+
+    def estimate_cost_eur(self, model, request, policy):
+        return Decimal("0.027")
+
+    def execute(self, model, request):
+        self.calls.append(request)
+        if self.fail_at == len(self.calls):
+            raise HiggsfieldError("boom")
+        return ProviderResult(output={"urls": [f"https://cdn.example/{len(self.calls)}.png"], "job_id": "x"},
+                              actual_cost_eur=Decimal("0.027"))
+
+    def charged_on_failure(self, model, request, err):
+        return Decimal(0)
+
+
+def fake_download(url, dest, name):
+    dest.mkdir(parents=True, exist_ok=True)
+    f = dest / f"{name}.png"
+    f.write_bytes(b"png")
+    return f
+
+
+@pytest.fixture
+def setup(engine, policy, stop_file, tmp_path):
+    policy.text = policy.text.replace("  mock:", HF + "  mock:")
+    imgs, renders = FakeImages(), []
+    qa_ok = {"v": True}
+
+    def render(script, images, workdir, **kw):
+        renders.append((script, images, kw))
+        workdir.mkdir(parents=True, exist_ok=True)
+        v = (workdir / "short.mp4").resolve()
+        v.write_bytes(b"mp4")
+        issues = [] if qa_ok["v"] else [QAIssue("loudness", "te zacht", "error")]
+        return ShortResult(video=v, voiceover=workdir / "v.wav", captions=workdir / "c.ass", qa=QAReport(issues=issues))
+
+    app = create_app(engine, tokens={"agents": "agent-token", "approval": "approval-token"}, policy_loader=policy,
+                     stop_file=stop_file, data_dir=tmp_path, providers={"higgsfield": imgs},
+                     downloader=fake_download, render_fn=render)
+    with TestClient(app) as c:
+        yield c, imgs, renders, qa_ok, tmp_path, policy
+
+
+def scripted_job(engine, data_dir, n=3):
+    jid = create_job(engine, "Shooting stars")
+    for s in (State.IDEA_APPROVED, State.SCRIPTED, State.SCRIPT_QA):
+        transition(engine, jid, s, actor="test")
+    scenes = [{"narration": "word " * (i + 1), "image_prompt": f"meteor {i}", "motion": "zoom_in"} for i in range(n)]
+    d = data_dir / "jobs" / jid / "script"
+    d.mkdir(parents=True)
+    (d / "script.json").write_text(json.dumps({"script": {"scenes": scenes}}), encoding="utf-8")
+    return jid
+
+
+def test_produce_happy_path(setup, engine):
+    c, imgs, renders, _qa, data, _p = setup
+    jid = scripted_job(engine, data)
+    out = c.post("/produce/next", headers=AG).json()
+    assert out["status"] == "awaiting_approval", out
+    assert get_job(engine, jid)["state"] == "AWAITING_APPROVAL"
+    assert len(imgs.calls) == 3
+    assert imgs.calls[0]["params"] == {"prompt": "meteor 0", "aspect_ratio": "9:16", "resolution": "2k"}
+    script, images, kw = renders[0]
+    assert script == "word word word word word word"
+    assert [p.name for p in images] == ["scene-01.png", "scene-02.png", "scene-03.png"]
+    assert kw["weights"] == [1.0, 2.0, 3.0] and kw["motions"] == ["zoom_in"] * 3
+    assert out["video"] == f"jobs/{jid}/render/short.mp4"
+
+
+def test_resume_after_failure_does_not_pay_twice(setup, engine):
+    c, imgs, _r, _qa, data, _p = setup
+    jid = scripted_job(engine, data)
+    imgs.fail_at = 2
+    out = c.post("/produce/next", headers=AG).json()
+    assert out["status"] == "retryable" and get_job(engine, jid)["state"] == "FAILED_RETRYABLE"
+    resume(engine, jid, actor="orchestrator")
+    imgs.fail_at = None
+    out = c.post("/produce/next", headers=AG).json()
+    assert out["status"] == "awaiting_approval"
+    assert out["images_reused"] == 1 and out["images_made"] == 2
+    assert len(imgs.calls) == 4  # 1 ok + 1 fout + 2 bij hervatten
+
+
+def test_qa_failure_retries_then_fails(setup, engine):
+    c, imgs, _r, qa_ok, data, _p = setup
+    jid = scripted_job(engine, data)
+    qa_ok["v"] = False
+    assert c.post("/produce/next", headers=AG).json()["status"] == "qa_failed"
+    assert get_job(engine, jid)["state"] == "ASSETS"
+    assert c.post("/produce/next", headers=AG).json()["status"] == "failed"
+    assert get_job(engine, jid)["state"] == "FAILED"
+    assert len(imgs.calls) == 3  # tweede render maakte geen nieuwe beelden
+
+
+def test_kill_switch_blocks_before_any_image(setup, engine):
+    c, imgs, renders, _qa, data, policy = setup
+    jid = scripted_job(engine, data)
+    policy.set("production_enabled: true", "production_enabled: false")
+    out = c.post("/produce/next", headers=AG).json()
+    assert out["status"] == "blocked_budget" and get_job(engine, jid)["state"] == "BLOCKED_BUDGET"
+    assert imgs.calls == [] and renders == []
+
+
+def test_nothing_to_do(setup):
+    c = setup[0]
+    assert c.post("/produce/next", headers=AG).json()["status"] == "nothing_to_do"
+
+
+def test_review_page_escapes_llm_text(engine, tmp_path):
+    from factory.review import build_page
+    jid = create_job(engine, "t")
+    d = tmp_path / "jobs" / jid / "script"
+    d.mkdir(parents=True)
+    s = {"title": "<script>alert(1)</script>", "caption": "c", "hashtags": ["space"],
+         "scenes": [{"narration": "<img src=x onerror=alert(1)>", "image_prompt": "p"}],
+         "claims": [{"text": "t", "source": "javascript:alert(1)"}, {"text": "u", "source": "https://ok.example/a"}]}
+    (d / "script.json").write_text(json.dumps({"script": s, "writer": "w"}), encoding="utf-8")
+    html_ = build_page(tmp_path, get_job(engine, jid)).read_text(encoding="utf-8")
+    assert "<script>" not in html_ and "<img" not in html_
+    assert 'href="javascript' not in html_ and 'href="https://ok.example/a"' in html_

@@ -1,0 +1,59 @@
+"""Beoordeling door de eigenaar: overzichtspagina per video (lokaal HTML-bestand) + beslissing in de terminal."""
+
+from __future__ import annotations
+
+import html
+import json
+from pathlib import Path
+
+from sqlalchemy import Engine
+
+from .jobs import State, list_jobs
+from .research import norm_url
+
+
+def _e(s: object) -> str:
+    return html.escape(str(s), quote=True)
+
+
+def _link(u: str) -> str:
+    n = norm_url(u)
+    return f'<a href="{_e(n)}" target="_blank" rel="noopener noreferrer">{_e(n)}</a>' if n else _e(u)
+
+
+def build_page(data_dir: Path, job: dict) -> Path:
+    jid = job["id"]
+    payload = json.loads(job["payload"] or "{}")
+    rec = json.loads((data_dir / "jobs" / jid / "script" / "script.json").read_text(encoding="utf-8"))
+    s = rec["script"]
+    video = f"../jobs/{jid}/render/short.mp4"
+    scenes = "".join(f"<li><p>{_e(sc['narration'])}</p><p class=m>beeld: {_e(sc['image_prompt'])}</p></li>"
+                     for sc in s["scenes"])
+    claims = "".join(f"<li>{_e(c['text'])}<br><span class=m>{_link(c['source'])}</span></li>" for c in s["claims"])
+    qa = payload.get("media_qa", {})
+    issues = "".join(f"<li>[{_e(i.get('severity'))}] {_e(i.get('code'))}: {_e(i.get('message'))}</li>"
+                     for i in qa.get("issues", [])) or "<li>geen</li>"
+    tags = " ".join(("#" + t.lstrip("#")) for t in s.get("hashtags", []))
+    page = f"""<!DOCTYPE html><html lang="nl"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src 'self' file:; style-src 'unsafe-inline'">
+<title>Beoordelen: {_e(job['title'])}</title>
+<style>body{{font:16px/1.5 system-ui,sans-serif;max-width:1100px;margin:24px auto;padding:0 16px;color:#1a1a1a}}
+.g{{display:grid;grid-template-columns:360px 1fr;gap:32px}}video{{width:360px;border-radius:12px;background:#000}}
+.m{{color:#666;font-size:13px}}pre{{white-space:pre-wrap;background:#f4f4f4;padding:12px;border-radius:8px}}
+h2{{font-size:18px;margin-top:28px}}</style></head><body>
+<h1>{_e(s['title'])}</h1><p class=m>job {_e(jid)} · geschreven door {_e(rec.get('writer'))} · niche {_e(job['niche'])}</p>
+<div class=g><div><video src="{_e(video)}" controls playsinline></video>
+<p class=m>Bestand: data/jobs/{_e(jid)}/render/short.mp4</p></div><div>
+<h2>Post-tekst (kopiëren)</h2><pre>{_e(s.get('caption', ''))}\n\n{_e(tags)}</pre>
+<h2>Beweringen en bronnen</h2><ol>{claims}</ol>
+<h2>Automatische media-QA</h2><ul>{issues}</ul></div></div>
+<h2>Scènes</h2><ol>{scenes}</ol>
+<p class=m>Beslis in de terminal: ja = goedkeuren, nee = afwijzen (met reden).</p></body></html>"""
+    out = data_dir / "review" / f"{jid}.html"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(page, encoding="utf-8")
+    return out
+
+
+def pending(engine: Engine) -> list[dict]:
+    return sorted(list_jobs(engine, State.AWAITING_APPROVAL), key=lambda j: j["created_at"])

@@ -266,7 +266,7 @@
         "workflowId": "{{WF:03 · Script}}",
         "mode": "once",
         "options": {
-          "waitForSubWorkflow": false
+          "waitForSubWorkflow": true
         }
       },
       "name": "Script schrijven",
@@ -274,6 +274,23 @@
       "typeVersion": 1,
       "position": [
         1920,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "source": "database",
+        "workflowId": "{{WF:04 · Productie}}",
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "name": "Productie starten",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1,
+      "position": [
+        2160,
         0
       ]
     }
@@ -391,6 +408,17 @@
         [
           {
             "node": "Script schrijven",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Script schrijven": {
+      "main": [
+        [
+          {
+            "node": "Productie starten",
             "type": "main",
             "index": 0
           }

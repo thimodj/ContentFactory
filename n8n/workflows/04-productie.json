@@ -1,0 +1,83 @@
+{
+  "name": "04 · Productie",
+  "nodes": [
+    {
+      "parameters": {},
+      "name": "Aangeroepen door CEO",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {},
+      "name": "Handmatig starten",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8787/produce/next",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Agent",
+              "value": "producer"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 2400000
+        }
+      },
+      "name": "Beelden + video maken",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        100
+      ],
+      "credentials": {
+        "httpHeaderAuth": "{{CRED:Toolbox agents}}"
+      }
+    }
+  ],
+  "connections": {
+    "Aangeroepen door CEO": {
+      "main": [
+        [
+          {
+            "node": "Beelden + video maken",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Handmatig starten": {
+      "main": [
+        [
+          {
+            "node": "Beelden + video maken",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Amsterdam"
+  }
+}
