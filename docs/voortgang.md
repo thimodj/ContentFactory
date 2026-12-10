@@ -34,8 +34,15 @@ Live bijgehouden tijdens het bouwen. Nieuwste bovenaan.
 - ℹ️ Workflow handmatig testen vanuit de container: `docker exec -e N8N_RUNNERS_BROKER_PORT=5690 -e N8N_PORT=5691 -e QUEUE_HEALTH_CHECK_PORT=5692 content-factory-n8n-1 n8n execute --id <id>` (anders botst de task-broker-poort met de draaiende n8n).
 - ✅ Toolbox-API als vaste dienst: snelkoppeling in de Opstartmap (`scripts/install_autostart.ps1`) start `scripts/toolbox_service.py` zonder venster bij elke login; log in `data/logs/toolbox-api.log`; dubbele start stopt vanzelf. Docker Desktop start al bij login; n8n herstart mee (`restart: unless-stopped`).
 - ✅ Eerste git-commit (`ddcdc1b`); git-identiteit alleen voor dit project ingesteld.
-- ⏳ Eigenaar: Anthropic-API-sleutel met harde spend limit in de Anthropic Console → credential in n8n.
-- ⏳ Daarna: workflow 0 CEO-dagstart.
+- ✅ Eigenaar: Anthropic-credential in n8n ("Anthropic account"), spend limit in de Console.
+- ✅ Security-review (3 rondes) op de Higgsfield-adapter verwerkt: parameters alleen volgens modelschema, media fail-closed alleen uit `data/`, CLI in lege werkmap, tekstwaarden genormaliseerd gecontroleerd.
+
+### CEO-dagstart
+- ✅ `factory/ceo.py` + `GET /ceo/status`, `POST/GET /ceo/dagplan`: deterministische grenzen (noodstop, kill-switch, onverrekende reserveringen, ≥3 wachtend op goedkeuring, budget per video, dagmaximum). Claude's voorstel wordt server-side begrensd en gelogd. 123 tests.
+- ✅ Workflow `01 · CEO dagstart` (08:00 + handmatig): status → bij `go` Claude Sonnet 5.5 (adaptive, effort low) → JSON-dagplan → toolbox; anders "geen productie" + blokkades als escalaties, **zonder** Claude-call.
+- ✅ Getest (productie dicht): route "geen productie" werkt, dagplan vastgelegd. Kalibratiejob afgesloten (REJECTED) zodat hij niet als video meetelt.
+- ⏳ Eigenaar: akkoord voor één test van de Claude-route (kill-switch kort open, ±1 cent) en voor het aanzetten van het dagelijkse schema.
+- ⏳ Eigenaar: niche kiezen (de CEO zal dit escaleren).
 
 ## 2026-12-09
 

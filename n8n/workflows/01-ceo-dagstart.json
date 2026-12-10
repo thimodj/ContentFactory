@@ -1,0 +1,305 @@
+{
+  "name": "01 · CEO dagstart",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      },
+      "name": "Elke ochtend 08:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {},
+      "name": "Handmatig starten",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "http://host.docker.internal:8787/ceo/status",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Agent",
+              "value": "ceo"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "CEO-status ophalen",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        100
+      ],
+      "credentials": {
+        "httpHeaderAuth": "{{CRED:Toolbox agents}}"
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "go",
+              "leftValue": "={{ $json.go }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Productie toegestaan?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        480,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Status van vandaag (berekend door de toolbox, bindend):\n{{ JSON.stringify($json, null, 2) }}\n\nGeef het dagplan als JSON.",
+        "hasOutputParser": false,
+        "messages": {
+          "messageValues": [
+            {
+              "type": "SystemMessagePromptTemplate",
+              "message": "Je bent de CEO van een kleine, grotendeels geautomatiseerde contentfabriek (korte video's voor YouTube Shorts, TikTok, Instagram Reels en Snapchat Spotlight).\n\nJe krijgt elke ochtend de status die de toolbox heeft berekend. Die is bindend:\n- Plan nooit meer video's dan `max_new_videos`. De toolbox begrenst het toch; een hoger getal wordt afgekapt en gelogd.\n- Je geeft geen geld uit en wijzigt geen beleid. Budget- en beleidswijzigingen stel je voor als escalatie aan de eigenaar.\n- Elke video wordt door de eigenaar goedgekeurd voor publicatie.\n\nTaak: maak het dagplan.\n- `videos_today`: hoeveel nieuwe video's vandaag starten (0 tot en met max_new_videos). Kies 0 als er een goede reden is (bijv. werk dat al loopt of problemen in jobs) en leg uit waarom.\n- `focus`: in 1-2 zinnen waar de fabriek vandaag op let.\n- `research_brief`: concrete opdracht voor de research-agent (thema, invalshoek, wat te vermijden). Als er nog geen niche gekozen is, laat research 3 niches vergelijken op vraag, concurrentie, productiekosten en claimrisico.\n- `escalations`: maximaal 5 korte punten die de eigenaar moet beslissen of weten (bijv. \"kies een niche\", problemen in jobs). Leeg als er niets is.\n\nAntwoord met uitsluitend één JSON-object, zonder uitleg eromheen:\n{\"videos_today\": 0, \"focus\": \"\", \"research_brief\": \"\", \"escalations\": []}"
+            }
+          ]
+        }
+      },
+      "name": "CEO (Claude)",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.7,
+      "position": [
+        720,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "id",
+          "value": "claude-sonnet-5-5"
+        },
+        "options": {
+          "maxTokensToSample": 4000,
+          "thinkingMode": "adaptive",
+          "effort": "low"
+        }
+      },
+      "name": "Claude Sonnet 5.5",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.6,
+      "position": [
+        720,
+        220
+      ],
+      "credentials": {
+        "anthropicApi": "{{CRED:Anthropic account}}"
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Antwoord van Claude → strikt dagplan. De toolbox begrenst daarna nogmaals.\nconst raw = String($input.first().json.text ?? '');\nconst m = raw.match(/\\{[\\s\\S]*\\}/);\nif (!m) throw new Error('CEO gaf geen JSON terug: ' + raw.slice(0, 300));\nconst p = JSON.parse(m[0]);\nconst n = parseInt(p.videos_today ?? 0, 10);\nreturn [{ json: {\n  videos_today: Math.max(0, Math.min(20, Number.isFinite(n) ? n : 0)),\n  focus: String(p.focus ?? '').slice(0, 500),\n  research_brief: String(p.research_brief ?? '').slice(0, 2000),\n  escalations: (Array.isArray(p.escalations) ? p.escalations : []).slice(0, 5).map(e => String(e).slice(0, 500)),\n} }];"
+      },
+      "name": "Plan uitlezen",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8787/ceo/dagplan",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Agent",
+              "value": "ceo"
+            }
+          ]
+        },
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}"
+      },
+      "name": "Dagplan vastleggen",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": "{{CRED:Toolbox agents}}"
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8787/ceo/dagplan",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Agent",
+              "value": "ceo"
+            }
+          ]
+        },
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ videos_today: 0, focus: 'Geen productie vandaag', research_brief: '', escalations: $json.blockers.slice(0, 5) }) }}"
+      },
+      "name": "Geen productie vastleggen",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        400
+      ],
+      "credentials": {
+        "httpHeaderAuth": "{{CRED:Toolbox agents}}"
+      }
+    }
+  ],
+  "connections": {
+    "Elke ochtend 08:00": {
+      "main": [
+        [
+          {
+            "node": "CEO-status ophalen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Handmatig starten": {
+      "main": [
+        [
+          {
+            "node": "CEO-status ophalen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CEO-status ophalen": {
+      "main": [
+        [
+          {
+            "node": "Productie toegestaan?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Productie toegestaan?": {
+      "main": [
+        [
+          {
+            "node": "CEO (Claude)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Geen productie vastleggen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude Sonnet 5.5": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "CEO (Claude)",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CEO (Claude)": {
+      "main": [
+        [
+          {
+            "node": "Plan uitlezen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Plan uitlezen": {
+      "main": [
+        [
+          {
+            "node": "Dagplan vastleggen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Amsterdam"
+  }
+}

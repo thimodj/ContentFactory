@@ -28,6 +28,7 @@ from sqlalchemy import Engine
 from . import DATA_DIR, POLICY_PATH, STOP_FILE
 from .agentlog import log_action
 from .budget import BudgetDenied, BudgetGuard
+from .ceo import compute_status, latest_plan, record_plan
 from .gateway import PaidCallGateway
 from .jobs import HUMAN, State, TransitionError, create_job, get_job, list_jobs, resume, transition
 from .policy import load_policy
@@ -80,6 +81,14 @@ class HiggsfieldGenerateIn(HiggsfieldQuoteIn):
     purpose: str = Field("clip", max_length=64)
     wait_timeout_minutes: int = Field(20, ge=1, le=60)
     download: bool = True
+
+
+class DagplanIn(BaseModel):
+    """Voorstel van de CEO-agent (Claude). De toolbox begrenst videos_today zelf."""
+    videos_today: int = Field(ge=0, le=20)
+    focus: str = Field("", max_length=500)
+    research_brief: str = Field("", max_length=2000)
+    escalations: list[str] = Field(default_factory=list, max_length=5)
 
 
 # ── helpers ───────────────────────────────────────────────────────────────────
@@ -224,6 +233,29 @@ def create_app(
         log_action(engine, x_agent, "render_short", job_id=body.job_id,
                    outcome="ok" if res.qa.passed else "error", detail=out)
         return out
+
+    # ── CEO ──
+    def _ceo_status() -> dict:
+        p, _h = policy_loader()
+        return compute_status(p, guard.status(), list_jobs(engine))
+
+    @app.get("/ceo/status")
+    def ceo_status(_: Annotated[str, Depends(agent_auth)]) -> dict:
+        """Deterministisch: mag er vandaag geproduceerd worden, en hoeveel video's maximaal."""
+        return _ceo_status()
+
+    @app.post("/ceo/dagplan")
+    def ceo_dagplan(body: DagplanIn, _: Annotated[str, Depends(agent_auth)]) -> dict:
+        if any(len(e) > 500 for e in body.escalations):
+            raise HTTPException(422, "escalatie te lang (max 500 tekens)")
+        return record_plan(engine, _ceo_status(), body.model_dump())
+
+    @app.get("/ceo/dagplan")
+    def ceo_dagplan_latest(_: Annotated[str, Depends(agent_auth)]) -> dict:
+        plan = latest_plan(engine)
+        if plan is None:
+            raise HTTPException(404, "nog geen dagplan")
+        return plan
 
     # ── betaalde generatie (alleen via Budget Guard) ──
     @app.post("/generate/higgsfield/quote")

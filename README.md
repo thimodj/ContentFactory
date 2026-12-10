@@ -19,7 +19,7 @@ met **harde budgetcontrole**. Volledig plan: [`docs/plan-v1.md`](docs/plan-v1.md
 | Toolbox-API voor n8n (`python -m factory api`) | ✅ agents-token / approval-token |
 | n8n via Docker (`n8n/docker-compose.yml`) | ✅ n8n 3.5.5 op http://localhost:5678 (vastgepind) |
 | Higgsfield-adapter (via Budget Guard) | ✅ gekalibreerd (2 runs, €0,04); API `/generate/higgsfield` |
-| n8n-agentworkflows (zie `docs/n8n-agents.md`) | 🟡 koppeling + `00 · budgetcheck` ✅ (`scripts/n8n_setup.py`); agents ⏳ |
+| n8n-agentworkflows (zie `docs/n8n-agents.md`) | 🟡 `00 · budgetcheck` ✅, `01 · CEO dagstart` ✅ (Claude-route nog te testen); overige agents ⏳ |
 | Publicatie (Upload-Post) / analytics | ⏳ |
 
 Live voortgang: [`docs/voortgang.md`](docs/voortgang.md)

@@ -2,10 +2,12 @@
 
 - Credential "Toolbox agents" (Header Auth, agents-token uit Windows Credential Manager),
   alleen bruikbaar richting host.docker.internal → het token kan nergens anders heen.
-- Workflows uit n8n/workflows/*.json; bestaande (zelfde naam) worden overgeslagen.
+- Workflows uit n8n/workflows/*.json; bestaande (zelfde naam) worden overgeslagen,
+  of bijgewerkt met --update. "{{CRED:<naam>}}" verwijst naar een credential in n8n op naam
+  (ook credentials die de eigenaar zelf aanmaakte, zoals "Anthropic account").
 
 Tokens en sleutels worden nooit geprint.
-Gebruik:  .venv\\Scripts\\python scripts\\n8n_setup.py
+Gebruik:  .venv\\Scripts\\python scripts\\n8n_setup.py [--update]
 """
 
 from __future__ import annotations
@@ -70,17 +72,27 @@ def _bind_credentials(obj, creds: dict[str, dict]):
     if isinstance(obj, list):
         return [_bind_credentials(v, creds) for v in obj]
     if isinstance(obj, str) and obj.startswith("{{CRED:") and obj.endswith("}}"):
-        c = creds[obj[7:-2]]
+        name = obj[7:-2]
+        if name not in creds:
+            raise SystemExit(f"credential '{name}' ontbreekt in n8n (maak hem aan in n8n → Credentials)")
+        c = creds[name]
         return {"id": c["id"], "name": c["name"]}
     return obj
 
 
-def ensure_workflows(client: httpx.Client, creds: dict[str, dict]) -> None:
+def ensure_workflows(client: httpx.Client, creds: dict[str, dict], update: bool) -> None:
     existing = {w["name"]: w for w in _all(client, "/workflows")}
     for f in sorted((ROOT / "n8n" / "workflows").glob("*.json")):
         wf = _bind_credentials(json.loads(f.read_text(encoding="utf-8")), creds)
         if wf["name"] in existing:
-            print(f"workflow '{wf['name']}': bestaat al (id {existing[wf['name']]['id']})")
+            wid = existing[wf["name"]]["id"]
+            if not update:
+                print(f"workflow '{wf['name']}': bestaat al (id {wid}; --update om bij te werken)")
+                continue
+            r = client.put(f"/workflows/{wid}", json=wf)
+            if r.status_code >= 300:
+                raise SystemExit(f"workflow '{wf['name']}' bijwerken mislukt: {r.status_code} {r.text[:300]}")
+            print(f"workflow '{wf['name']}': bijgewerkt (id {wid})")
             continue
         r = client.post("/workflows", json=wf)
         if r.status_code >= 300:
@@ -90,8 +102,9 @@ def ensure_workflows(client: httpx.Client, creds: dict[str, dict]) -> None:
 
 def main() -> None:
     with httpx.Client(base_url=N8N, headers={"X-N8N-API-KEY": get_secret("n8n_api_key")}, timeout=20) as c:
-        creds = ensure_credentials(c)
-        ensure_workflows(c, creds)
+        ensure_credentials(c)
+        creds = {cr["name"]: cr for cr in _all(c, "/credentials")}
+        ensure_workflows(c, creds, update="--update" in sys.argv)
 
 
 if __name__ == "__main__":
