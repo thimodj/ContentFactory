@@ -34,6 +34,7 @@ from .ceo import compute_status, latest_plan, record_plan
 from .db import cost_ledger
 from .llm_cost import UnknownModel, actual_eur, estimate_eur
 from .money import to_micros
+from .scriptwriter import SubmitIn, next_job, submit_script
 from .research import (ReportIn, SourcesUnavailable, build_context, claim_sources, load_strategy,
                        process_report, store_sources)
 from .gateway import PaidCallGateway
@@ -322,6 +323,42 @@ def create_app(
         except SourcesUnavailable as e:
             raise HTTPException(409, str(e)) from e
         return process_report(engine, load_strategy(), body, data_dir / "research", found)
+
+    # ── scriptwriter ──
+    def _length_bounds() -> tuple[int, int]:
+        p, _h = policy_loader()
+        v = p.learning.video_length_seconds
+        return v.min, v.max
+
+    @app.post("/script/next")
+    def script_next(_: Annotated[str, Depends(agent_auth)], job_id: str | None = None) -> dict:
+        lo, hi = _length_bounds()
+        try:
+            job = next_job(engine, load_strategy(), min_s=lo, max_s=hi, job_id=job_id)
+        except KeyError as e:
+            raise HTTPException(404, str(e)) from e
+        return {"job": job}
+
+    @app.post("/script/submit")
+    def script_submit(body: SubmitIn, _: Annotated[str, Depends(agent_auth)]) -> dict:
+        with engine.connect() as conn:
+            row = conn.execute(select(cost_ledger).where(cost_ledger.c.id == body.reservation_id)).mappings().first()
+        if (row is None or row["provider"] != "anthropic" or row["status"] != "settled"
+                or row["job_id"] != body.job_id):
+            raise HTTPException(409, "script hoort bij een afgerekende Claude-reservering voor deze job")
+        try:
+            fetched = claim_sources(data_dir / "llm", body.reservation_id, "script")
+        except SourcesUnavailable as e:
+            raise HTTPException(409, str(e)) from e
+        p, _h = policy_loader()
+        lo, hi = _length_bounds()
+        hf = p.providers.get("higgsfield")
+        try:
+            return submit_script(engine, body, fetched=fetched, out_dir=data_dir / "jobs" / body.job_id / "script",
+                                 min_s=lo, max_s=hi, eur_per_credit=hf.eur_per_credit if hf else None,
+                                 per_job_cap_eur=p.budget.per_job_cap_eur, model=row["model"])
+        except (KeyError, TransitionError) as e:
+            raise HTTPException(409, str(e)) from e
 
     # ── CEO ──
     def _ceo_status() -> dict:

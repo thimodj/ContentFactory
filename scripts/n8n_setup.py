@@ -96,6 +96,14 @@ def _bind_credentials(obj, creds: dict[str, dict]):
     return obj
 
 
+def _publish_if_subworkflow(client: httpx.Client, wf: dict, wf_id: str) -> None:
+    """Sub-workflows (aangeroepen door andere workflows) moeten gepubliceerd zijn."""
+    if any(n["type"] == "n8n-nodes-base.executeWorkflowTrigger" for n in wf["nodes"]):
+        r = client.post(f"/workflows/{wf_id}/activate")
+        if r.status_code >= 300:
+            raise SystemExit(f"workflow '{wf['name']}' publiceren mislukt: {r.status_code} {r.text[:300]}")
+
+
 def ensure_workflows(client: httpx.Client, creds: dict[str, dict], update: bool) -> None:
     existing = {w["name"]: w["id"] for w in _all(client, "/workflows")}
     files = sorted((ROOT / "n8n" / "workflows").glob("*.json"))
@@ -116,12 +124,14 @@ def ensure_workflows(client: httpx.Client, creds: dict[str, dict], update: bool)
             if r.status_code >= 300:
                 raise SystemExit(f"workflow '{name}' bijwerken mislukt: {r.status_code} {r.text[:300]}")
             print(f"workflow '{name}': bijgewerkt (id {existing[name]})")
+            _publish_if_subworkflow(client, wf, existing[name])
             continue
         r = client.post("/workflows", json=wf)
         if r.status_code >= 300:
             raise SystemExit(f"workflow '{name}' aanmaken mislukt: {r.status_code} {r.text[:300]}")
         existing[name] = r.json()["id"]
         print(f"workflow '{name}': aangemaakt (id {existing[name]})")
+        _publish_if_subworkflow(client, wf, existing[name])
 
 
 def main() -> None:

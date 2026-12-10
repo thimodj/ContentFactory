@@ -249,7 +249,7 @@
         "workflowId": "{{WF:02 · Research}}",
         "mode": "once",
         "options": {
-          "waitForSubWorkflow": false
+          "waitForSubWorkflow": true
         }
       },
       "name": "Research starten",
@@ -257,6 +257,23 @@
       "typeVersion": 1,
       "position": [
         1680,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "source": "database",
+        "workflowId": "{{WF:03 · Script}}",
+        "mode": "once",
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      },
+      "name": "Script schrijven",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1,
+      "position": [
+        1920,
         0
       ]
     }
@@ -367,6 +384,17 @@
           }
         ],
         []
+      ]
+    },
+    "Research starten": {
+      "main": [
+        [
+          {
+            "node": "Script schrijven",
+            "type": "main",
+            "index": 0
+          }
+        ]
       ]
     }
   },

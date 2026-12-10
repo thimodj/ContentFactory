@@ -6,7 +6,7 @@ version: 1
 
 market: international          # eigenaar 2026-12-10: Engels, internationaal
 language: en
-niche: null                    # nog niet gekozen → research vergelijkt niches en adviseert
+niche: "Space & night-sky facts"   # eigenaar 2026-12-10, op advies van research (run 20261210-013623)
 niche_candidates: []           # optioneel: niches die research in elk geval moet meenemen
 
 research:

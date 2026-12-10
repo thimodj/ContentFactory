@@ -67,3 +67,15 @@ Elke beslissing: datum, besluit, waarom, wanneer herzien.
 - **Besluit:** een idee wordt alleen een job als minstens één bron-URL letterlijk in de web-search-resultaten van díe run zat.
 - **Waarom:** voorkomt verzonnen "trends" en verzonnen bronnen; basis voor claim-check later.
 - **Uitvoering:** de toolbox haalt de zoekresultaat-URL's zelf uit het Claude-antwoord bij het afrekenen (`/llm/settle`) en koppelt ze aan die reservering; een rapport kan alleen die lijst gebruiken, één keer. Restrisico: n8n geeft het antwoord door; wie het agents-token heeft kan dat vervalsen. Volledig dicht = Claude-aanroep in de toolbox zelf doen (later te overwegen).
+
+## 2026-12-10 — Niche
+- **Besluit (eigenaar):** Space & night-sky facts, op advies van de research-run van 2026-12-10.
+
+## 2026-12-10 — Scriptwriter: ideeën automatisch goedgekeurd, controles in de toolbox
+- **Besluit:** ideeën binnen de strategie gaan zonder menselijke stap naar de scriptwriter (actor `ceo`); de eigenaar keurt de video vóór publicatie. Het script wordt in de toolbox gecontroleerd (lengte, hook, bronnen per bewering, beeldprompts, kosten); na 2 mislukte pogingen afgewezen.
+- **Waarom:** één goedkeuringsmoment voor de eigenaar; een script kost cents, een fout script stoppen kost niets.
+
+## 2026-12-10 — OpenAI-vergelijking (voorstel)
+- **Voorstel:** OpenAI wordt aangeroepen door de toolbox zelf (niet door n8n), met de sleutel in Windows Credential Manager en een eigen providerplafond in policy.yaml. Zelfde idee → twee scripts (Claude/OpenAI), eigenaar kiest blind welke beter is.
+- **Waarom:** n8n houdt dan geen extra betaalsleutel; de toolbox ziet de echte respons (geen vertrouwen op doorgegeven usage).
+- **Nodig van eigenaar:** OpenAI API-sleutel met uitgavenlimiet; akkoord voor de policy-regel en het plafond.

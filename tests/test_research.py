@@ -127,7 +127,7 @@ def test_report_creates_only_verified_new_ideas(client, engine):
     assert [c["title"] for c in out["created"]] == ["Why Mars is red", "Neutron stars spin fast"]
     assert {s["title"]: s["reason"] for s in out["skipped"]}["Black holes: explained in 30 seconds!"] == "bestaat al"
     job = next(j for j in list_jobs(engine) if j["title"] == "Why Mars is red")
-    assert job["niche"] == "space facts" and job["state"] == "IDEA"
+    assert job["niche"] == (load_strategy().niche or "space facts") and job["state"] == "IDEA"
     assert (client.data / "research" / out["report_file"]).is_file()
 
 

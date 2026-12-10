@@ -1,0 +1,364 @@
+{
+  "name": "03 · Script",
+  "nodes": [
+    {
+      "parameters": {},
+      "name": "Aangeroepen door CEO",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {},
+      "name": "Handmatig starten",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8787/script/next",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Agent",
+              "value": "scriptwriter"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Volgende idee",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        240,
+        100
+      ],
+      "credentials": {
+        "httpHeaderAuth": "{{CRED:Toolbox agents}}"
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "has",
+              "leftValue": "={{ $json.job }}",
+              "rightValue": "",
+              "operator": {
+                "type": "object",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "name": "Idee gevonden?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        480,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8787/llm/reserve",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Agent",
+              "value": "scriptwriter"
+            }
+          ]
+        },
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: 'claude-sonnet-5-5', est_input_tokens: 50000, max_output_tokens: 6000, max_web_searches: 0, purpose: 'script', job_id: $json.job.job_id }) }}"
+      },
+      "name": "Budget reserveren",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": "{{CRED:Toolbox agents}}"
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Idee uit de toolbox → Anthropic Messages-request. Bronnen staan in het user-bericht,\n// zodat web_fetch ze mag openen (alleen URL's uit het gesprek zijn toegestaan).\nconst job = $('Volgende idee').first().json.job;\nconst reservation = $('Budget reserveren').first().json;\nconst system = [\n  \"You are the scriptwriter of a faceless short-form video studio (YouTube Shorts, TikTok, Reels, Spotlight).\",\n  `Niche: ${job.niche}. Language: ${job.language}. Audience: international, curious, scrolling fast.`,\n  \"The video = a local AI voice reading your narration + one AI-generated still image per scene with slow zoom/pan + burned-in word-by-word captions. No music, no on-screen text besides captions, no presenter.\",\n  \"\",\n  \"Write for the ear:\",\n  \"- Scene 1 narration starts with the hook, word for word, and is at most 20 words. The first second must create a question in the viewer's head.\",\n  \"- Short spoken sentences. No lists, no 'In this video', no 'Hey guys', no emojis, no stage directions. Numbers as people say them.\",\n  `- Total narration ${job.min_words}-${job.max_words} words (about ${job.min_seconds}-${job.max_seconds} seconds). ${job.min_scenes}-${job.max_scenes} scenes, each scene 1-3 sentences.`,\n  \"- End with a payoff or a twist that makes people rewatch or comment; no begging for likes.\",\n  \"\",\n  \"Facts:\",\n  \"- Use web_fetch to read the given sources before writing. Only state facts you found there.\",\n  \"- List every factual claim in `claims` with the exact URL of the page that supports it (one of the given sources or a page you fetched). Claims without a valid source make the script fail automatically.\",\n  \"- Hedge where the source hedges. Never invent numbers, dates or quotes.\",\n  `- Never cover: ${job.avoid.join('; ')}.`,\n  \"\",\n  \"Image prompts (one per scene, for an AI image model, vertical 9:16):\",\n  \"- Describe one concrete, striking composition: subject, setting, lighting, camera/lens, mood. Consistent style across scenes: cinematic, photorealistic astrophotography / space art.\",\n  \"- No text, letters, captions, logos or watermarks in the image. No real or recognizable people. No URLs.\",\n  \"- motion: zoom_in, zoom_out, pan_left, pan_right or auto.\",\n  \"\",\n  \"Answer with ONLY one JSON object, no prose around it:\",\n  '{\"title\": \"\", \"hook\": \"\", \"scenes\": [{\"narration\": \"\", \"image_prompt\": \"\", \"motion\": \"auto\"}], \"claims\": [{\"text\": \"\", \"source\": \"\"}], \"caption\": \"\", \"hashtags\": [\"#space\"]}',\n  \"caption = post description (1-2 sentences, max 300 characters). hashtags = 3-6 relevant hashtags.\"\n].join(\"\\n\");\n\nconst user = [\n  `Idea title: ${job.title}`,\n  `Suggested hook: ${job.hook}`,\n  job.angle ? `Angle: ${job.angle}` : \"\",\n  job.why_now ? `Why now: ${job.why_now}` : \"\",\n  \"Sources (verified by research; fetch these):\",\n  ...job.sources.map(u => \"- \" + u),\n  job.previous_issues.length ? \"A previous draft failed these automatic checks; avoid them: \" + job.previous_issues.join(\" | \") : \"\",\n].filter(Boolean).join(\"\\n\");\n\nreturn [{ json: {\n  reservation_id: reservation.reservation_id,\n  job_id: job.job_id,\n  request: {\n    model: \"claude-sonnet-5-5\",\n    max_tokens: 6000,\n    system,\n    messages: [{ role: \"user\", content: user }],\n    tools: [{ type: \"web_fetch_20260318\", name: \"web_fetch\", max_uses: 3 }],\n    output_config: { effort: \"medium\" },\n  },\n} }];"
+      },
+      "name": "Prompt bouwen",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "anthropicApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "anthropic-version",
+              "value": "2023-06-01"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.request) }}",
+        "options": {
+          "timeout": 300000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "name": "Claude schrijft script",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        0
+      ],
+      "credentials": {
+        "anthropicApi": "{{CRED:Anthropic account}}"
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8787/llm/settle",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Agent",
+              "value": "scriptwriter"
+            }
+          ]
+        },
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ reservation_id: $('Prompt bouwen').first().json.reservation_id, usage: ($json.body && $json.body.usage) || null, http_status: $json.statusCode, content: ($json.body && $json.body.content) || null }) }}"
+      },
+      "name": "Kosten afrekenen",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1440,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": "{{CRED:Toolbox agents}}"
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Antwoord → script. Opgehaalde URL's legt de toolbox zelf vast bij het afrekenen.\nconst res = $('Claude schrijft script').first().json;\nif (res.statusCode >= 400) throw new Error(`Claude-aanroep mislukt (HTTP ${res.statusCode}): ` + JSON.stringify(res.body).slice(0, 400));\nconst body = res.body;\nif (body.stop_reason !== 'end_turn') throw new Error('Claude stopte met stop_reason=' + body.stop_reason);\nconst text = (body.content || []).filter(b => b.type === 'text').map(b => b.text).join('');\nconst start = text.indexOf('{'), end = text.lastIndexOf('}');\nif (start < 0 || end <= start) throw new Error('Geen JSON in antwoord: ' + text.slice(0, 300));\nconst prev = $('Prompt bouwen').first().json;\nreturn [{ json: { job_id: prev.job_id, reservation_id: prev.reservation_id, script: JSON.parse(text.slice(start, end + 1)) } }];"
+      },
+      "name": "Script uitlezen",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1680,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8787/script/submit",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Agent",
+              "value": "scriptwriter"
+            }
+          ]
+        },
+        "options": {},
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}"
+      },
+      "name": "Script controleren + opslaan",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1920,
+        0
+      ],
+      "credentials": {
+        "httpHeaderAuth": "{{CRED:Toolbox agents}}"
+      }
+    },
+    {
+      "parameters": {},
+      "name": "Geen idee klaar",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        720,
+        250
+      ]
+    }
+  ],
+  "connections": {
+    "Aangeroepen door CEO": {
+      "main": [
+        [
+          {
+            "node": "Volgende idee",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Handmatig starten": {
+      "main": [
+        [
+          {
+            "node": "Volgende idee",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Volgende idee": {
+      "main": [
+        [
+          {
+            "node": "Idee gevonden?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Idee gevonden?": {
+      "main": [
+        [
+          {
+            "node": "Budget reserveren",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Geen idee klaar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Budget reserveren": {
+      "main": [
+        [
+          {
+            "node": "Prompt bouwen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prompt bouwen": {
+      "main": [
+        [
+          {
+            "node": "Claude schrijft script",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude schrijft script": {
+      "main": [
+        [
+          {
+            "node": "Kosten afrekenen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Kosten afrekenen": {
+      "main": [
+        [
+          {
+            "node": "Script uitlezen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Script uitlezen": {
+      "main": [
+        [
+          {
+            "node": "Script controleren + opslaan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Amsterdam"
+  }
+}

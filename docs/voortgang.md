@@ -54,7 +54,16 @@ Live bijgehouden tijdens het bouwen. Nieuwste bovenaan.
 - ✅ Gratis test met kill-switch dicht: gestopt bij "Budget reserveren" (KILL_SWITCH), Claude niet aangeroepen. 137 tests.
 - ✅ Echte research-run (eigenaar-akkoord, kill-switch ±2 min open, daarna dicht): **€0,12** (33k in / 3k uit, Sonnet 5.5 + web search). 37 zoekresultaat-URL's, 3 niches vergeleken, advies: **Space & night-sky facts**; 5 ideeën als IDEA-jobs, alle met echte bronnen. Rapport: `data/research/research-20261210-013623.json`.
 - ✅ Security-review: bronnencontrole leunde op een URL-lijst van n8n. Nu haalt de toolbox de URL's zelf uit het Claude-antwoord bij `/llm/settle` en bewaart ze bij de reservering; `/research/report` vereist een afgerekende research-reservering en is eenmalig per reservering. 139 tests. (Nieuwe route nog niet live met Claude gedraaid; volgende echte run bevestigt het.)
-- ⏳ Eigenaar: niche kiezen (advies: Space & night-sky facts).
+- ✅ Eigenaar koos niche **Space & night-sky facts** (`config/strategy.yaml`).
+
+### Scriptwriter
+- ✅ `factory/scriptwriter.py` + `POST /script/next` (oudste idee → IDEA_APPROVED, herkansingen eerst) en `POST /script/submit`.
+- ✅ Controles: 4–10 scènes, voice-over 62–150 woorden (25–60 s × 2,5 woord/s), hook opent scène 1 (≤25 woorden), elke bewering heeft een bron uit het idee of een pagina die Claude in díe run echt ophaalde (door toolbox vastgelegd), geen tekst/URL's in beeldprompts, beeldkosten (nano_banana_3 2k) binnen jobplafond. Na 2 afgekeurde pogingen → REJECTED.
+- ✅ Goedgekeurd script → `SCRIPT_QA` (klaar voor productie), opgeslagen in `data/jobs/<id>/script/`.
+- ✅ Workflow `03 · Script` (Sonnet 5.5 + web_fetch, max 3 pagina's, geen extra kosten per ophaling); CEO → Research (wacht) → Script. Setup publiceert sub-workflows automatisch.
+- ✅ Gratis test met kill-switch dicht: gestopt bij "Budget reserveren". 146 tests.
+- ⏳ Eigenaar: akkoord voor één echte script-run (±€0,05–0,15).
+- ⏳ Claude ↔ OpenAI-vergelijking: wacht op OpenAI-sleutel + akkoord policy-regel (zie decisions).
 
 ## 2026-12-09
 

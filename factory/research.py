@@ -90,13 +90,17 @@ class SourcesUnavailable(Exception):
 
 
 def extract_result_urls(content: list[Any]) -> list[str]:
-    """URL's uit web_search_tool_result-blokken en citaties van een Claude-antwoord."""
+    """URL's uit geslaagde web_search-/web_fetch-resultaten en citaties van een Claude-antwoord."""
     urls: list[str] = []
     for b in content:
         if not isinstance(b, dict):
             continue
         if b.get("type") == "web_search_tool_result" and isinstance(b.get("content"), list):
             urls += [r["url"] for r in b["content"] if isinstance(r, dict) and isinstance(r.get("url"), str)]
+        if b.get("type") == "web_fetch_tool_result" and isinstance(b.get("content"), dict):
+            r = b["content"]
+            if r.get("type") == "web_fetch_result" and isinstance(r.get("url"), str):
+                urls.append(r["url"])
         if b.get("type") == "text":
             urls += [c["url"] for c in b.get("citations") or [] if isinstance(c, dict) and isinstance(c.get("url"), str)]
     return list(dict.fromkeys(urls))[:500]
