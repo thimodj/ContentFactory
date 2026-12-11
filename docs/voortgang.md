@@ -123,5 +123,8 @@ Live bijgehouden tijdens het bouwen. Nieuwste bovenaan.
 - ✅ CEO: script + productie draaien per geplande video (max 4), na elkaar. 167 tests.
 - ✅ Eerste geanimeerde testvideo "Why the Sun 'Stands Still' on December 21": script door Claude (6 scènes), 6 Seedance-clips, **210 credits (€7,56)**, 26,3 s, QA OK (98,8%), −14,6 LUFS. Kill-switch daarna dicht. Saldo 2793,75 credits.
 - ✅ Onderweg: Higgsfield gaf een 503 tijdens het wachten op clip 3 → job-id bewaard, na hervatten gratis opgehaald (geen dubbele betaling). Ophaal-wachttijd voor video verhoogd naar 15 min (Seedance 2.5 doet ±3 min per clip). Stijlzin niet meer dubbel in de prompt.
-- ⏳ Eigenaar: dagelijkse stand aan (kill-switch open laten) na het zien van de testvideo.
+- ✅ Eigenaar uploadt zelf: goedgekeurde video's + post-tekst (.txt) gaan naar `Video's\ContentFactory`. Automatisch publiceren vervalt voorlopig.
+- ✅ Bureaublad-snelkoppelingen: ContentFactory (projectmap), ContentFactory – Uploaden, Video's beoordelen (start review).
+- ✅ **Dagelijkse stand AAN** (eigenaar-akkoord 2026-12-11): kill-switch open, CEO 08:00 → research → 4× script → 4× productie, tot de credits op zijn.
+- ⚠️ Docker Desktop start niet automatisch bij aanmelden → n8n draait dan niet om 08:00. Eigenaar: Docker Desktop → Settings → General → "Start Docker Desktop when you sign in".
 - ⏳ Scripts via ChatGPT: wacht op OpenAI-API-sleutel.

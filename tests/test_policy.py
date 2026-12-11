@@ -11,9 +11,11 @@ from .conftest import TEST_POLICY
 def test_real_policy_is_valid_and_safe_by_default(real_policy_path):
     policy, h = load_policy(real_policy_path)
     assert len(h) == 16
-    # Veilige standaard: kill-switch dicht, menselijke goedkeuring aan.
-    assert policy.production_enabled is False
+    # Kill-switch is een eigenaar-keuze (sinds 2026-12-11 dagelijkse stand aan); altijd vereist:
+    # menselijke goedkeuring vóór publicatie en de afgesproken plafonds.
     assert policy.production.require_human_approval is True
+    assert policy.providers["higgsfield"].monthly_cap_eur == Decimal("108")  # = abonnement, geen extra credits
+    assert policy.production.max_masters_per_day <= 4
     assert policy.budget.monthly_cap_eur == Decimal("130")  # eigenaar 2026-12-11 (Higgsfield €108 + tekst-AI)
 
 
