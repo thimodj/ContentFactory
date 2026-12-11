@@ -108,7 +108,10 @@ def _blocked(engine: Engine, job_id: str, note: str, detail: dict) -> Outcome:
 
 def video_prompt(scene: dict, style: str) -> str:
     cam = CAMERA.get(scene.get("motion", "auto"), CAMERA["auto"])
-    return f"{scene['image_prompt'].strip().rstrip('.')}. {cam}. Vertical 9:16 shot. {style}".strip()[:1500]
+    base = scene["image_prompt"].strip().rstrip(".")
+    norm = lambda t: " ".join(t.lower().split())  # noqa: E731
+    tail = "" if style and norm(style)[:40] in norm(base) else f" {style}"  # stijl niet dubbel
+    return f"{base}. {cam}. Vertical 9:16 shot.{tail}".strip()[:1500]
 
 
 def clip_seconds(span: float, s: ProductionSettings) -> int:
@@ -206,7 +209,7 @@ def produce(engine: Engine, job_id: str, *, tools: Tools, data_dir: Path,
         if str(i) in pending and tools.collect is not None:  # eerder betaald, nog niet opgehaald (gratis)
             hf_id = pending[str(i)]
             try:
-                urls = tools.collect(hf_id)
+                urls = tools.collect(hf_id, "15m" if mode == "video" else "2m")
                 if not urls:
                     raise HiggsfieldPending(hf_id, "geen resultaat-URL")
                 f = tools.downloader(urls[0], assets, f"scene-{i:02d}")

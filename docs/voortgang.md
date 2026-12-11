@@ -121,5 +121,7 @@ Live bijgehouden tijdens het bouwen. Nieuwste bovenaan.
 - ✅ Productie (video): eerst voice-over (gratis) → duur per scène uit woord-timestamps → saldocheck voor álle clips (anders niet beginnen) → per scène een clip van precies de benodigde lengte → montage (clips geschaald naar 1080×1920, eigen geluid weg, te korte clip houdt laatste frame vast) → QA. Stem klopt niet → stoppen vóór betaling. Hervatten hergebruikt stem en clips.
 - ✅ Scriptwriter: lengte uit strategy, max 25 woorden per scène, kosten in credits geschat; prompt beschrijft bewegende shots.
 - ✅ CEO: script + productie draaien per geplande video (max 4), na elkaar. 167 tests.
-- ⏳ Eerste geanimeerde testvideo (±210 credits), daarna dagelijkse stand aan.
+- ✅ Eerste geanimeerde testvideo "Why the Sun 'Stands Still' on December 21": script door Claude (6 scènes), 6 Seedance-clips, **210 credits (€7,56)**, 26,3 s, QA OK (98,8%), −14,6 LUFS. Kill-switch daarna dicht. Saldo 2793,75 credits.
+- ✅ Onderweg: Higgsfield gaf een 503 tijdens het wachten op clip 3 → job-id bewaard, na hervatten gratis opgehaald (geen dubbele betaling). Ophaal-wachttijd voor video verhoogd naar 15 min (Seedance 2.5 doet ±3 min per clip). Stijlzin niet meer dubbel in de prompt.
+- ⏳ Eigenaar: dagelijkse stand aan (kill-switch open laten) na het zien van de testvideo.
 - ⏳ Scripts via ChatGPT: wacht op OpenAI-API-sleutel.

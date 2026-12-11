@@ -300,3 +300,12 @@ def test_video_mode_kill_switch_skips_balance_and_quotes(video, engine):
     policy.set("production_enabled: true", "production_enabled: false")
     out = c.post("/produce/next", headers=AG).json()
     assert out["status"] == "blocked_budget" and vids.quotes == [] and vids.calls == []
+
+
+def test_video_prompt_does_not_repeat_style():
+    from factory.production import video_prompt
+    style = "Cinematic, photorealistic, smooth slow camera motion, no text."
+    once = video_prompt({"image_prompt": "Low sun over snow. " + style, "motion": "zoom_in"}, style)
+    assert once.count("Cinematic") == 1 and "slow camera push-in" in once
+    added = video_prompt({"image_prompt": "Low sun over snow", "motion": "pan_left"}, style)
+    assert added.endswith(style)
