@@ -9,7 +9,7 @@ from factory.jobs import State, create_job, get_job, resume, transition
 from factory.media.pipeline import ShortResult
 from factory.media.qa import QAIssue, QAReport
 from factory.providers.base import Provider, ProviderResult
-from factory.providers.higgsfield import HiggsfieldError
+from factory.providers.higgsfield import HiggsfieldError, HiggsfieldPending
 
 AG = {"Authorization": "Bearer agent-token", "X-Agent": "producer"}
 HF = "  higgsfield: {enabled: true, paid: true, monthly_cap_eur: 8, allowed_models: [nano_banana_3], eur_per_credit: 0.036}\n"
@@ -17,7 +17,14 @@ HF = "  higgsfield: {enabled: true, paid: true, monthly_cap_eur: 8, allowed_mode
 
 class FakeImages(Provider):
     def __init__(self):
-        self.calls, self.fail_at = [], None
+        self.calls, self.fail_at, self.pending_at, self.ready = [], None, None, False
+        self.collected = []
+
+    def collect(self, job_id, wait="2m"):
+        self.collected.append(job_id)
+        if not self.ready:
+            raise HiggsfieldPending(job_id, "nog bezig")
+        return [f"https://cdn.example/{job_id}.png"]
 
     def estimate_cost_eur(self, model, request, policy):
         return Decimal("0.027")
@@ -26,6 +33,8 @@ class FakeImages(Provider):
         self.calls.append(request)
         if self.fail_at == len(self.calls):
             raise HiggsfieldError("boom")
+        if self.pending_at == len(self.calls):
+            raise HiggsfieldPending("hf-77", "time-out", Decimal("0.027"))
         return ProviderResult(output={"urls": [f"https://cdn.example/{len(self.calls)}.png"], "job_id": "x"},
                               actual_cost_eur=Decimal("0.027"))
 
@@ -138,3 +147,35 @@ def test_review_page_escapes_llm_text(engine, tmp_path):
     html_ = build_page(tmp_path, get_job(engine, jid)).read_text(encoding="utf-8")
     assert "<script>" not in html_ and "<img" not in html_
     assert 'href="javascript' not in html_ and 'href="https://ok.example/a"' in html_
+
+
+def test_pending_image_is_collected_not_paid_again(setup, engine):
+    c, imgs, _r, _qa, data, _p = setup
+    jid = scripted_job(engine, data)
+    imgs.pending_at = 2
+    out = c.post("/produce/next", headers=AG).json()
+    assert out["status"] == "retryable" and out["pending"] == "hf-77"
+    resume(engine, jid, actor="orchestrator")
+    out = c.post("/produce/next", headers=AG).json()           # nog niet klaar → geen nieuwe betaling
+    assert out["status"] == "retryable" and len(imgs.calls) == 2
+    resume(engine, jid, actor="orchestrator")
+    imgs.ready, imgs.pending_at = True, None
+    out = c.post("/produce/next", headers=AG).json()
+    assert out["status"] == "awaiting_approval", out
+    assert out["images_collected"] == 1 and out["images_made"] == 1 and len(imgs.calls) == 3
+    assert json.loads(get_job(engine, jid)["payload"])["pending_images"] == {}
+
+
+def test_render_crash_is_retryable(setup, engine, monkeypatch):
+    c, _i, renders, _qa, data, _p = setup
+    jid = scripted_job(engine, data)
+    renders.append("crash")
+    import factory.production as prod
+    real = prod.produce
+
+    def crashing(*a, **k):
+        k["render_fn"] = lambda *x, **y: (_ for _ in ()).throw(RuntimeError("ffmpeg weg"))
+        return real(*a, **k)
+    monkeypatch.setattr("factory.api.produce", crashing)
+    out = c.post("/produce/next", headers=AG).json()
+    assert out["status"] == "retryable" and get_job(engine, jid)["state"] == "FAILED_RETRYABLE"

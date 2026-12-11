@@ -10,7 +10,7 @@ from pathlib import Path
 from .captions import write_ass
 from .qa import QAReport, QASpec, check_short
 from .render import RenderSpec, Scene, render_short
-from .transcribe import script_match_ratio, transcribe_words
+from .transcribe import glossary_prompt, script_match_ratio, transcribe_words
 from .tts import DEFAULT_VOICE, KokoroTTS
 
 
@@ -31,7 +31,7 @@ def build_short(script: str, images: list[Path], workdir: Path, *, voice: str = 
     tts = tts or KokoroTTS()
 
     voice_path = tts.synthesize(script, workdir / "voiceover.wav", voice=voice, speed=speed)
-    words = transcribe_words(voice_path, initial_prompt=script[:200])
+    words = transcribe_words(voice_path, initial_prompt=glossary_prompt(script))
     match = script_match_ratio(script, words)
     (workdir / "words.json").write_text(
         json.dumps([asdict(w) for w in words], ensure_ascii=False, indent=1), encoding="utf-8")

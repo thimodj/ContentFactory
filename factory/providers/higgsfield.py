@@ -72,6 +72,17 @@ class HiggsfieldJobFailed(HiggsfieldError):
         self.status = status
 
 
+class HiggsfieldPending(HiggsfieldError):
+    """Job is aangemaakt (dus betaald), maar het resultaat kwam niet binnen de wachttijd.
+    Later gratis op te halen met `collect(job_id)`."""
+
+    def __init__(self, job_id: str, detail: str, cost_eur: Decimal | None = None):
+        super().__init__(f"Higgsfield-job {job_id} nog niet klaar: {detail}"[:500])
+        self.job_id = job_id
+        self.detail = detail
+        self.cost_eur = cost_eur
+
+
 def find_cli() -> str:
     exe = os.environ.get("FACTORY_HIGGSFIELD_BIN") or shutil.which("higgsfield") or shutil.which("hf")
     if not exe:
@@ -92,8 +103,11 @@ def _empty_cwd() -> str:
 
 
 def subprocess_runner(args: list[str], timeout_s: float) -> CliResult:
-    p = subprocess.run([find_cli(), *args], capture_output=True, text=True, encoding="utf-8",
-                       errors="replace", timeout=timeout_s, check=False, cwd=_empty_cwd())
+    try:
+        p = subprocess.run([find_cli(), *args], capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=timeout_s, check=False, cwd=_empty_cwd())
+    except subprocess.TimeoutExpired as e:
+        raise HiggsfieldError(f"Higgsfield-CLI gaf na {timeout_s:.0f}s geen antwoord") from e
     return CliResult(p.returncode, p.stdout, p.stderr)
 
 
@@ -366,21 +380,44 @@ class HiggsfieldProvider(Provider):
         wait = str(request.get("wait_timeout", "20m"))
         if not re.fullmatch(r"\d{1,3}[smh]", wait):
             wait = "20m"
-        job = _first_job(self._json(["generate", "wait", job_id, f"--timeout={wait}", "--quiet"],
-                                    timeout_s=_parse_duration_s(wait) + 60))
+        cost = credits * eur_per_credit
+        try:
+            job = self._finished(job_id, wait)
+        except HiggsfieldPending as e:
+            raise HiggsfieldPending(job_id, e.detail, cost) from e
+        status = str(job.get("status", "")).lower()
+
+        return ProviderResult(
+            output={"job_id": job_id, "status": status, "urls": _extract_urls(job), "raw": job},
+            actual_cost_eur=cost,
+            meta={"credits": str(credits)},
+        )
+
+    def _finished(self, job_id: str, wait: str) -> dict:
+        """Wacht op een bestaande job. Klaar → job-dict; mislukt → HiggsfieldJobFailed; anders HiggsfieldPending."""
+        try:
+            job = _first_job(self._json(["generate", "wait", job_id, f"--timeout={wait}", "--quiet"],
+                                        timeout_s=_parse_duration_s(wait) + 60))
+        except HiggsfieldNotSubmitted:
+            raise
+        except HiggsfieldError as e:
+            raise HiggsfieldPending(job_id, str(e)) from e
         status = str(job.get("status", "")).lower()
         if status in DONE_BAD:
             raise HiggsfieldJobFailed(job_id, status, str(job.get("fail_reason") or job.get("error") or ""))
         if status not in DONE_OK:
-            raise HiggsfieldJobFailed(job_id, status or "onbekend", "(niet voltooid binnen wachttijd)")
+            raise HiggsfieldPending(job_id, f"status '{status or 'onbekend'}'")
+        return job
 
-        return ProviderResult(
-            output={"job_id": job_id, "status": status, "urls": _extract_urls(job), "raw": job},
-            actual_cost_eur=credits * eur_per_credit,
-            meta={"credits": str(credits)},
-        )
+    def collect(self, job_id: str, wait: str = "2m") -> list[str]:
+        """Gratis: resultaat-URL's van een eerder aangemaakte job ophalen."""
+        if not JOB_ID_RE.match(job_id) or not re.fullmatch(r"\d{1,3}[smh]", wait):
+            raise HiggsfieldNotSubmitted("ongeldig job-id of wachttijd")
+        return _extract_urls(self._finished(job_id, wait))
 
     def charged_on_failure(self, model: str, request: dict[str, Any], error: Exception) -> Decimal | None:
         if isinstance(error, HiggsfieldNotSubmitted):
             return Decimal("0")
+        if isinstance(error, HiggsfieldPending) and error.cost_eur is not None:
+            return error.cost_eur  # aangemaakt = betaald; resultaat komt later via collect()
         return None  # job bestond mogelijk → conservatief: telt mee tot reconciliatie

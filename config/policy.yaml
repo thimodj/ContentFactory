@@ -7,7 +7,7 @@
 version: 1
 
 # Kill-switch. false = géén enkele betaalde aanroep mogelijk (gratis/mock wel).
-production_enabled: false   # dicht na test script-run 2026-12-10
+production_enabled: false   # dicht na afgebroken productierun 2026-12-11
 
 timezone: Europe/Amsterdam   # dag- en maandgrenzen voor budgetten
 

@@ -107,4 +107,8 @@ Live bijgehouden tijdens het bouwen. Nieuwste bovenaan.
 - ✅ Fouten: budget → BLOCKED_BUDGET; Higgsfield/download → FAILED_RETRYABLE; QA niet OK → één gratis herrender, daarna FAILED.
 - ✅ `python -m factory review`: overzichtspagina per video (video, post-tekst, beweringen met bronnen, QA, scènes) in de browser; ja/nee in de terminal, reden bij afwijzen wordt vastgelegd.
 - ✅ Workflow `04 · Productie`; CEO-keten: Research → Script → Productie. 152 tests.
-- ⏳ Eigenaar: akkoord voor de eerste echte productie (Geminiden-video, 7 beelden ±€0,19).
+- ✅ Eerste echte productie (eigenaar-akkoord). Beelden 1–6 direct; bij beeld 7 liep het wachten vast (pc in slaapstand) en werd de run afgebroken wegens geheugengebrek. Kill-switch daarna meteen dicht. Beeld 7 was wel klaar bij Higgsfield → gratis opgehaald, reservering gereconcilieerd op €0,027. Totaal 7 beelden = **€0,19**.
+- ✅ Reparatie: CLI-time-out wordt een nette Higgsfield-fout; een aangemaakte maar niet opgehaalde job (`HiggsfieldPending`) wordt afgerekend op de exacte quote en het job-id per scène bewaard; hervatten haalt het resultaat gratis op (`collect`) i.p.v. opnieuw te betalen. Render-crash → FAILED_RETRYABLE.
+- ✅ Media-QA ving een echte fout: Whisper kreeg het begin van het script als `initial_prompt` en sloeg daardoor de eerste ±14 s over (ondertitels ontbraken). Nu alleen een woordenlijst met namen; getallen tellen gelijk (13th = thirteenth). Match 74% → **98,7%**.
+- ✅ Video "Tonight's Shooting Stars…" (40 s, 1080×1920, −14,4 LUFS) staat in **AWAITING_APPROVAL**. 158 tests.
+- ⏳ Eigenaar: `python -m factory review` → goedkeuren; zelf uploaden vóór 13 december (publiceren is nog niet gebouwd).

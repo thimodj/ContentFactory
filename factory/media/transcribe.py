@@ -60,8 +60,55 @@ def transcribe_words(audio: Path, *, model_size: str = DEFAULT_MODEL, language: 
     return words
 
 
+_ONES = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
+_TENS = "_ _ twenty thirty forty fifty sixty seventy eighty ninety".split()
+_ORD = {"one": "first", "two": "second", "three": "third", "five": "fifth", "eight": "eighth", "nine": "ninth",
+        "twelve": "twelfth"}
+
+
+def _say(n: int) -> list[str]:
+    """Getal (0..9999) als Engelse woorden: 3200 → three thousand two hundred."""
+    if n < 20:
+        return [_ONES[n]]
+    if n < 100:
+        return [_TENS[n // 10]] + (_say(n % 10) if n % 10 else [])
+    if n < 1000:
+        return _say(n // 100) + ["hundred"] + (_say(n % 100) if n % 100 else [])
+    return _say(n // 1000) + ["thousand"] + (_say(n % 1000) if n % 1000 else [])
+
+
+def _ordinal(words: list[str]) -> list[str]:
+    last = words[-1]
+    if last in _ORD:
+        last = _ORD[last]
+    elif last.endswith("y"):
+        last = last[:-1] + "ieth"
+    else:
+        last += "th"
+    return words[:-1] + [last]
+
+
 def _norm(text: str) -> list[str]:
-    return re.findall(r"[a-z0-9']+", text.lower())
+    """Woorden voor vergelijking; getallen als woorden (13th = thirteenth, 20 = twenty)."""
+    out: list[str] = []
+    for tok in re.findall(r"[a-z0-9']+", text.lower().replace(",", "")):
+        m = re.fullmatch(r"(\d{1,4})(st|nd|rd|th)?", tok)
+        if m:
+            words = _say(int(m.group(1)))
+            out += _ordinal(words) if m.group(2) else words
+        else:
+            out.append(tok)
+    return out
+
+
+def glossary_prompt(script: str, limit: int = 30) -> str | None:
+    """Hulp voor de spraakherkenning: alleen namen/bijzondere woorden, nooit de scripttekst zelf
+    (dan slaat Whisper het begin over, alsof het al gezegd is)."""
+    names: list[str] = []
+    for m in re.finditer(r"(?<![.!?]\s)(?<!^)\b([A-Z][a-zA-Z]{2,})\b", script):
+        if m.group(1) not in names:
+            names.append(m.group(1))
+    return ("Glossary: " + ", ".join(names[:limit]) + ".") if names else None
 
 
 def script_match_ratio(script: str, words: list[Word]) -> float:

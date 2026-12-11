@@ -384,8 +384,9 @@ def create_app(
             else:
                 fn = render_fn
             try:
+                hf = providers.get("higgsfield")
                 out = produce(engine, job["id"], gateway=gateway, downloader=downloader, render_fn=fn,
-                              data_dir=data_dir)
+                              data_dir=data_dir, collect=getattr(hf, "collect", None))
             except (ProductionError, TransitionError) as e:
                 raise HTTPException(409, str(e)) from e
             return {"job_id": job["id"], "title": job["title"], "status": out.status, **out.detail}

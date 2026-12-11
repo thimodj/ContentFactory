@@ -13,6 +13,7 @@ from factory.providers.higgsfield import (
     CliResult,
     HiggsfieldError,
     HiggsfieldJobFailed,
+    HiggsfieldPending,
     HiggsfieldNotSubmitted,
     HiggsfieldProvider,
     params_to_args,
@@ -151,8 +152,7 @@ def test_create_unknown_error_keeps_reservation(engine, guard, hf_policy):
 
 
 @pytest.mark.parametrize("wait", [{"id": "job-123", "status": "failed", "fail_reason": "x"},
-                                  {"id": "job-123", "status": "nsfw"},
-                                  {"id": "job-123", "status": "in_progress"}])
+                                  {"id": "job-123", "status": "nsfw"}])
 def test_job_not_completed_keeps_reservation(engine, guard, hf_policy, wait):
     cli = FakeCli(wait=wait)
     with pytest.raises(HiggsfieldJobFailed):
@@ -161,11 +161,31 @@ def test_job_not_completed_keeps_reservation(engine, guard, hf_policy, wait):
     assert recent(engine, 1)[0]["outcome"] == "error"
 
 
-def test_wait_timeout_keeps_reservation(engine, guard, hf_policy):
-    cli = FakeCli(wait_rc=1)
-    with pytest.raises(HiggsfieldError):
+@pytest.mark.parametrize("cli_kw", [{"wait_rc": 1}, {"wait": {"id": "job-123", "status": "in_progress"}}])
+def test_pending_job_settled_at_quote_and_collectable(engine, guard, hf_policy, cli_kw):
+    """Aangemaakt maar resultaat niet binnen wachttijd: betaald (exacte quote), job-id bekend, later gratis ophalen."""
+    cli = FakeCli(**cli_kw)
+    with pytest.raises(HiggsfieldPending) as ei:
         gw(engine, guard, hf_policy, cli).call("higgsfield", "kling3_0_turbo", REQ, agent="a")
-    assert guard.status()["open_reservations"] == 1
+    assert ei.value.job_id == "job-123"
+    s = guard.status()
+    assert s["open_reservations"] == 0 and s["month_committed_micros"] == 300_000
+    done = FakeCli(wait={"id": "job-123", "status": "completed", "result_url": "https://cdn/x.png"})
+    assert HiggsfieldProvider(runner=done).collect("job-123") == ["https://cdn/x.png"]
+    with pytest.raises(HiggsfieldNotSubmitted):
+        HiggsfieldProvider(runner=done).collect("../evil")
+
+
+def test_cli_timeout_becomes_higgsfield_error(monkeypatch):
+    import subprocess
+    from factory.providers import higgsfield as hfmod
+
+    def boom(*a, **k):
+        raise subprocess.TimeoutExpired("hf", 1)
+    monkeypatch.setattr(hfmod.subprocess, "run", boom)
+    monkeypatch.setattr(hfmod, "find_cli", lambda: "hf")
+    with pytest.raises(HiggsfieldError):
+        hfmod.subprocess_runner(["generate", "wait", "x"], 1)
 
 
 def test_execute_without_quote_refuses():
