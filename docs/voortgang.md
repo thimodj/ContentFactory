@@ -128,3 +128,8 @@ Live bijgehouden tijdens het bouwen. Nieuwste bovenaan.
 - ✅ **Dagelijkse stand AAN** (eigenaar-akkoord 2026-12-11): kill-switch open, CEO 08:00 → research → 4× script → 4× productie, tot de credits op zijn.
 - ⚠️ Docker Desktop start niet automatisch bij aanmelden → n8n draait dan niet om 08:00. Eigenaar: Docker Desktop → Settings → General → "Start Docker Desktop when you sign in".
 - ⏳ Scripts via ChatGPT: wacht op OpenAI-API-sleutel.
+
+### Status 2026-12-11 (einde dag)
+- 🛑 **Noodstop AAN** op verzoek van de eigenaar ("laat uit tot ik zeg dat 't weer aan mag"). Kill-switch in policy staat nog op de dagelijkse stand; de noodstop blokkeert alle betaalde calls. Weer aan: `python -m factory resume` — alleen op verzoek van de eigenaar.
+- Uploadmap: 2 video's (Geminiden — op verzoek eigenaar ondanks afwijzing door zwart speelvak; Zonnewende, geanimeerd).
+- Higgsfield-saldo ±2790 credits. Uitgegeven deze maand €8,01.
