@@ -17,6 +17,7 @@ Controles (de toolbox vertrouwt het script niet blind):
 from __future__ import annotations
 
 import json
+import math
 import re
 from decimal import Decimal
 from pathlib import Path
@@ -29,7 +30,7 @@ from .agentlog import log_action
 from .db import jobs as jobs_table
 from .db import utcnow
 from .jobs import State, TransitionError, get_job, list_jobs, transition
-from .research import Strategy, norm_url
+from .research import ProductionSettings, Strategy, norm_url
 
 WORDS_PER_SECOND = Decimal("2.5")      # Kokoro-stem op snelheid 1.0 (≈150 woorden/min)
 MIN_SCENES, MAX_SCENES = 4, 10
@@ -98,8 +99,12 @@ _TEXT_IN_IMAGE = re.compile(r"\b(text|caption|subtitle|title card|words?|letters
 _URLISH = re.compile(r"(https?://|www\.|file:|[a-z]:\\|\\\\)", re.I)
 
 
+VIDEO_CREDITS_PER_SECOND = Decimal(7)   # Seedance 2.5, 720p, zonder audio (quote 2026-12-11)
+
+
 def check_script(script: Script, *, idea_sources: set[str], fetched: set[str], min_s: int, max_s: int,
-                 eur_per_credit: Decimal | None, per_job_cap_eur: Decimal) -> tuple[list[str], dict]:
+                 eur_per_credit: Decimal | None, per_job_cap_eur: Decimal,
+                 video: "ProductionSettings | None" = None) -> tuple[list[str], dict]:
     issues: list[str] = []
     n = len(script.scenes)
     if not MIN_SCENES <= n <= MAX_SCENES:
@@ -134,16 +139,28 @@ def check_script(script: Script, *, idea_sources: set[str], fetched: set[str], m
         if not re.fullmatch(r"#?[A-Za-z0-9_]{2,40}", h):
             issues.append(f"ongeldige hashtag '{h}'")
 
+    credits = IMAGE_CREDITS * n
+    if video is not None:
+        max_words = int(video.max_clip_seconds * WORDS_PER_SECOND)
+        secs = []
+        for i, s in enumerate(script.scenes, 1):
+            w = len(_words(s.narration))
+            if w > max_words:
+                issues.append(f"scène {i} heeft {w} woorden; max {max_words} (clip max {video.max_clip_seconds} s)")
+            secs.append(min(max(math.ceil(w / float(WORDS_PER_SECOND)), video.min_clip_seconds),
+                            video.max_clip_seconds))
+        credits = VIDEO_CREDITS_PER_SECOND * sum(secs)
     est = None
     if eur_per_credit is not None:
-        est = (IMAGE_CREDITS * n * eur_per_credit).quantize(Decimal("0.001"))
+        est = (credits * eur_per_credit).quantize(Decimal("0.001"))
         if est > per_job_cap_eur:
-            issues.append(f"geschatte beeldkosten €{est} > jobplafond €{per_job_cap_eur}")
+            issues.append(f"geschatte beeld-/clipkosten €{est} > jobplafond €{per_job_cap_eur}")
 
     info = {"scenes": n, "words": len(words),
             "est_seconds": float((Decimal(len(words)) / WORDS_PER_SECOND).quantize(Decimal("0.1"))),
-            "est_image_cost_eur": str(est) if est is not None else None,
-            "image_model": IMAGE_MODEL}
+            "est_media_credits": str(credits),
+            "est_media_cost_eur": str(est) if est is not None else None,
+            "media_model": video.video_model if video is not None else IMAGE_MODEL}
     return issues, info
 
 
@@ -175,20 +192,26 @@ def next_job(engine: Engine, strategy: Strategy, *, min_s: int, max_s: int, job_
             "previous_issues": payload.get("script_issues", []),
             "min_seconds": min_s, "max_seconds": max_s, "min_words": lo, "max_words": hi,
             "min_scenes": MIN_SCENES, "max_scenes": MAX_SCENES,
+            "media": strategy.production.mode,
+            "max_words_per_scene": int(strategy.production.max_clip_seconds * WORDS_PER_SECOND)
+            if strategy.production.mode == "video" else None,
+            "style": strategy.production.style,
             "avoid": list(strategy.research.avoid),
         }
     return None
 
 
 def submit_script(engine: Engine, body: SubmitIn, *, fetched: set[str], out_dir: Path, min_s: int, max_s: int,
-                  eur_per_credit: Decimal | None, per_job_cap_eur: Decimal, model: str) -> dict:
+                  eur_per_credit: Decimal | None, per_job_cap_eur: Decimal, model: str,
+                  video: "ProductionSettings | None" = None) -> dict:
     job = get_job(engine, body.job_id)
     if job["state"] != State.IDEA_APPROVED:
         raise TransitionError(f"job staat in {job['state']}, verwacht IDEA_APPROVED")
     payload = _job_payload(job)
     idea_sources = {n for u in payload.get("sources", []) if (n := norm_url(u))}
     issues, info = check_script(body.script, idea_sources=idea_sources, fetched=fetched, min_s=min_s,
-                                max_s=max_s, eur_per_credit=eur_per_credit, per_job_cap_eur=per_job_cap_eur)
+                                max_s=max_s, eur_per_credit=eur_per_credit, per_job_cap_eur=per_job_cap_eur,
+                                video=video)
 
     out_dir.mkdir(parents=True, exist_ok=True)
     attempt = int(payload.get("script_attempts", 0)) + 1

@@ -14,11 +14,13 @@ timezone: Europe/Amsterdam   # dag- en maandgrenzen voor budgetten
 fx:
   usd_to_eur: 0.90           # aanname; handmatig bijwerken
 
-budget:                      # scenario €100/maand (zie docs/plan-v1.md, D)
-  monthly_cap_eur: 100
-  daily_cap_eur: 5.00
-  per_job_cap_eur: 1.50      # max per mastervideo (alle calls samen)
-  per_call_cap_eur: 1.00     # max per losse betaalde aanroep
+# Eigenaar 2026-12-11: volledig geanimeerd met Seedance 2.5, 4 video's/dag, doorwerken tot de
+# 3000 Higgsfield-credits van het abonnement op zijn (geen extra credits kopen).
+budget:
+  monthly_cap_eur: 130       # Higgsfield-abonnement €108 + tekst-AI
+  daily_cap_eur: 50.00       # 4 video's × ±€11
+  per_job_cap_eur: 14.00     # 1 video ±35 s × 7 credits/s × €0,036 + afronding + marge
+  per_call_cap_eur: 3.50     # 1 clip van max 10 s (70 credits = €2,52) × marge 1,2
   estimate_safety_margin: 1.20   # schattingen ×1,2 bij reserveren
   reservation_ttl_minutes: 30    # daarna 'expired' (telt mee tot reconciliatie)
   alert_at_fraction: 0.80        # waarschuwing bij 80% van maandbudget
@@ -32,10 +34,11 @@ providers:
   higgsfield:
     enabled: true            # eigenaar-akkoord 2026-12-10
     paid: true
-    monthly_cap_eur: 40
+    monthly_cap_eur: 108     # = abonnement (3000 credits); eigenaar 2026-12-11
     # Gekozen op prijs/generatie (quotes 2026-12-10, 5 s 9:16): kling4_0 18,75 cr · kling_4_0_flash 7,5 ·
     # seedance_2_0_mini 5 · nano_banana_3 0,5 · gpt_image_2_6 0,75. Veo 3.1 / Seedance 2.5 > per-call-plafond.
-    allowed_models: [kling4_0, kling_4_0_flash, seedance_2_0_mini, nano_banana_3, gpt_image_2_6]
+    # seedance_2_5: eigenaar-keuze 2026-12-11 (7 credits/s bij 720p, zonder eigen audio).
+    allowed_models: [seedance_2_5, kling4_0, kling_4_0_flash, seedance_2_0_mini, nano_banana_3, gpt_image_2_6]
     eur_per_credit: 0.036    # Ultra-plan €108/maand ÷ 3000 credits (eigenaar, 2026-12-10)
   fal:
     enabled: false
@@ -59,13 +62,13 @@ providers:
     allowed_models: [mock-model]
 
 production:
-  max_masters_per_day: 1
+  max_masters_per_day: 4         # eigenaar 2026-12-11
   require_human_approval: true   # elke video door eigenaar goedgekeurd vóór publicatie
   platforms:
-    youtube_shorts:     {enabled: true,  mode: aggregator, max_posts_per_day: 1}
-    tiktok:             {enabled: true,  mode: aggregator, max_posts_per_day: 1}
-    instagram_reels:    {enabled: true,  mode: aggregator, max_posts_per_day: 1}
-    snapchat_spotlight: {enabled: true,  mode: manual,     max_posts_per_day: 1}
+    youtube_shorts:     {enabled: true,  mode: aggregator, max_posts_per_day: 4}
+    tiktok:             {enabled: true,  mode: aggregator, max_posts_per_day: 4}
+    instagram_reels:    {enabled: true,  mode: aggregator, max_posts_per_day: 4}
+    snapchat_spotlight: {enabled: true,  mode: manual,     max_posts_per_day: 4}
     youtube_long:       {enabled: false, mode: aggregator, max_posts_per_day: 0}
 
 learning:

@@ -11,6 +11,18 @@ SRC = "https://earthsky.org/geminids/"
 FETCHED = "https://science.nasa.gov/phaethon"
 
 
+def strategy_with(mode, lo=25, hi=60):
+    from factory.research import LengthTarget, load_strategy
+    st = load_strategy()
+    return st.model_copy(update={"production": st.production.model_copy(
+        update={"mode": mode, "target_seconds": LengthTarget(min=lo, max=hi)})})
+
+
+@pytest.fixture(autouse=True)
+def images_mode(monkeypatch):
+    monkeypatch.setattr("factory.api.load_strategy", lambda: strategy_with("images"))
+
+
 @pytest.fixture
 def client(engine, policy, stop_file, tmp_path):
     policy.text = policy.text.replace("  mock:", ANTHROPIC + HF + "  mock:")
@@ -77,7 +89,7 @@ def test_submit_ok_moves_to_script_qa(client, engine):
     assert r.status_code == 200, r.text
     out = r.json()
     assert out["status"] == "ok", out
-    assert out["info"]["est_image_cost_eur"] == "0.135"  # 5 × 0,75 × 0,036
+    assert out["info"]["est_media_cost_eur"] == "0.135"  # 5 × 0,75 × 0,036
     job = get_job(engine, jid)
     assert job["state"] == "SCRIPT_QA"
     assert (client.data / "jobs" / jid / "script" / "script.json").is_file()
@@ -135,3 +147,25 @@ def test_fetched_url_only_counts_when_fetch_succeeded(client, engine):
     out = client.post("/script/submit", headers=AG, json={"job_id": jid, "reservation_id": rid,
                                                           "script": script()}).json()
     assert any("Made" in i or "Phaethon" in i for i in out["issues"])
+
+
+def test_video_mode_length_scene_words_and_credits(client, engine, monkeypatch):
+    monkeypatch.setattr("factory.api.load_strategy", lambda: strategy_with("video", 25, 35))
+    jid = idea(engine)
+    nxt = client.post("/script/next", headers=AG).json()["job"]
+    assert (nxt["min_words"], nxt["max_words"], nxt["max_words_per_scene"], nxt["media"]) == (62, 87, 25, "video")
+    rid = settled(client, jid)
+    out = client.post("/script/submit", headers=AG, json={"job_id": jid, "reservation_id": rid,
+                                                          "script": script()}).json()
+    assert any("voice-over is" in i for i in out["issues"]) and any("max 25" in i for i in out["issues"])
+    # hook (13 w) + 4 × 16 woorden = 77 woorden ≈ 31 s
+    good = script()
+    body = "Every December our planet sweeps through this dusty trail and the grains burn up high above"
+    for sc in good["scenes"][1:]:
+        sc["narration"] = body
+    client.post("/script/next", headers=AG)
+    out = client.post("/script/submit", headers=AG, json={"job_id": jid, "reservation_id": settled(client, jid),
+                                                          "script": good}).json()
+    # clips 6+7+7+7+7 = 34 s × 7 credits = 238 credits × €0,036 = €8,57 > testplafond €3
+    assert out["info"]["est_media_credits"] == "238" and out["info"]["media_model"] == "seedance_2_5"
+    assert any("jobplafond" in i for i in out["issues"])

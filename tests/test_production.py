@@ -1,5 +1,6 @@
 import json
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -49,8 +50,20 @@ def fake_download(url, dest, name):
     return f
 
 
+def strategy_with(mode, **kw):
+    from factory.research import load_strategy
+    st = load_strategy()
+    return st.model_copy(update={"production": st.production.model_copy(update={"mode": mode, **kw})})
+
+
 @pytest.fixture
-def setup(engine, policy, stop_file, tmp_path):
+def mode():
+    return "images"
+
+
+@pytest.fixture
+def setup(engine, policy, stop_file, tmp_path, monkeypatch, mode):
+    monkeypatch.setattr("factory.api.load_strategy", lambda: strategy_with(mode))
     policy.text = policy.text.replace("  mock:", HF + "  mock:")
     imgs, renders = FakeImages(), []
     qa_ok = {"v": True}
@@ -66,6 +79,7 @@ def setup(engine, policy, stop_file, tmp_path):
     app = create_app(engine, tokens={"agents": "agent-token", "approval": "approval-token"}, policy_loader=policy,
                      stop_file=stop_file, data_dir=tmp_path, providers={"higgsfield": imgs},
                      downloader=fake_download, render_fn=render)
+    app.state.renders = renders
     with TestClient(app) as c:
         yield c, imgs, renders, qa_ok, tmp_path, policy
 
@@ -106,7 +120,7 @@ def test_resume_after_failure_does_not_pay_twice(setup, engine):
     imgs.fail_at = None
     out = c.post("/produce/next", headers=AG).json()
     assert out["status"] == "awaiting_approval"
-    assert out["images_reused"] == 1 and out["images_made"] == 2
+    assert out["media_reused"] == 1 and out["media_made"] == 2
     assert len(imgs.calls) == 4  # 1 ok + 1 fout + 2 bij hervatten
 
 
@@ -162,7 +176,7 @@ def test_pending_image_is_collected_not_paid_again(setup, engine):
     imgs.ready, imgs.pending_at = True, None
     out = c.post("/produce/next", headers=AG).json()
     assert out["status"] == "awaiting_approval", out
-    assert out["images_collected"] == 1 and out["images_made"] == 1 and len(imgs.calls) == 3
+    assert out["media_collected"] == 1 and out["media_made"] == 1 and len(imgs.calls) == 3
     assert json.loads(get_job(engine, jid)["payload"])["pending_images"] == {}
 
 
@@ -174,8 +188,115 @@ def test_render_crash_is_retryable(setup, engine, monkeypatch):
     real = prod.produce
 
     def crashing(*a, **k):
-        k["render_fn"] = lambda *x, **y: (_ for _ in ()).throw(RuntimeError("ffmpeg weg"))
+        k["tools"].render_fn = lambda *x, **y: (_ for _ in ()).throw(RuntimeError("ffmpeg weg"))
         return real(*a, **k)
     monkeypatch.setattr("factory.api.produce", crashing)
     out = c.post("/produce/next", headers=AG).json()
     assert out["status"] == "retryable" and get_job(engine, jid)["state"] == "FAILED_RETRYABLE"
+
+
+
+# ── stand video (Seedance) ──
+class FakeVideos(FakeImages):
+    def __init__(self, balance="1000"):
+        super().__init__()
+        self._balance, self.quotes = Decimal(balance), []
+
+    def execute(self, model, request):
+        res = super().execute(model, request)
+        res.output["urls"] = [u.replace(".png", ".mp4") for u in res.output["urls"]]
+        return res
+
+    def balance(self):
+        return self._balance
+
+    def quote_credits(self, model, params):
+        self.quotes.append((model, params["duration"]))
+        return Decimal(7 * params["duration"])
+
+
+def fake_dl_any(url, dest, name):
+    dest.mkdir(parents=True, exist_ok=True)
+    f = dest / f"{name}{Path(url).suffix}"
+    f.write_bytes(b"media")
+    return f
+
+
+@pytest.fixture
+def video(engine, policy, stop_file, tmp_path, monkeypatch):
+    from factory.media.pipeline import VoicePlan
+    monkeypatch.setattr("factory.api.load_strategy", lambda: strategy_with("video"))
+    policy.text = policy.text.replace("  mock:", HF.replace("[nano_banana_3]", "[seedance_2_5]") + "  mock:")
+    vids, calls = FakeVideos(), {"plan": 0, "assemble": []}
+    state = {"match": 0.97}
+
+    def plan_voice(texts, workdir, **kw):
+        calls["plan"] += 1
+        workdir.mkdir(parents=True, exist_ok=True)
+        (workdir / "voiceover.wav").write_bytes(b"wav")
+        (workdir / "words.json").write_text("[]", encoding="utf-8")
+        return VoicePlan(workdir / "voiceover.wav", [], state["match"], 13.4, [3.2, 5.6, 4.6][:len(texts)])
+
+    def assemble(plan, media, workdir, **kw):
+        calls["assemble"].append((plan.spans, [m.name for m in media]))
+        v = (workdir / "short.mp4").resolve()
+        v.write_bytes(b"mp4")
+        return ShortResult(video=v, voiceover=workdir / "v.wav", captions=workdir / "c.ass", qa=QAReport())
+
+    app = create_app(engine, tokens={"agents": "agent-token", "approval": "approval-token"}, policy_loader=policy,
+                     stop_file=stop_file, data_dir=tmp_path, providers={"higgsfield": vids},
+                     downloader=fake_dl_any, plan_voice_fn=plan_voice, assemble_fn=assemble)
+    with TestClient(app) as c:
+        yield c, vids, calls, state, tmp_path, policy
+
+
+def test_video_mode_clips_match_voice_durations(video, engine):
+    c, vids, calls, _s, data, _p = video
+    jid = scripted_job(engine, data)
+    out = c.post("/produce/next", headers=AG).json()
+    assert out["status"] == "awaiting_approval", out
+    assert out["clip_seconds"] == [4, 6, 5]            # 3,2 → min 4 · 5,6 → 6 · 4,6 → 5
+    p = vids.calls[0]["params"]
+    assert p["duration"] == 4 and p["resolution"] == "720p" and p["generate_audio"] is False
+    assert p["mode"] == "t2v" and p["aspect_ratio"] == "9:16"
+    assert "meteor 0" in p["prompt"] and "slow camera push-in" in p["prompt"] and "no text" in p["prompt"]
+    assert calls["assemble"][0][1] == ["scene-01.mp4", "scene-02.mp4", "scene-03.mp4"]
+    assert sorted(d for _m, d in vids.quotes) == [4, 5, 6]
+
+
+def test_video_mode_not_enough_credits_pays_nothing(video, engine):
+    c, vids, _calls, _s, data, _p = video
+    jid = scripted_job(engine, data)
+    vids._balance = Decimal("100")                    # nodig 7×(4+6+5) = 105
+    out = c.post("/produce/next", headers=AG).json()
+    assert out["status"] == "blocked_budget" and out["credits_needed"] == "105"
+    assert vids.calls == [] and get_job(engine, jid)["state"] == "BLOCKED_BUDGET"
+
+
+def test_video_mode_bad_voice_fails_before_paying(video, engine):
+    c, vids, _calls, state, data, _p = video
+    jid = scripted_job(engine, data)
+    state["match"] = 0.6
+    out = c.post("/produce/next", headers=AG).json()
+    assert out["status"] == "failed" and vids.calls == [] and get_job(engine, jid)["state"] == "FAILED"
+
+
+def test_video_mode_resume_reuses_voice_plan_and_clips(video, engine):
+    c, vids, calls, _s, data, _p = video
+    jid = scripted_job(engine, data)
+    vids.fail_at = 3
+    assert c.post("/produce/next", headers=AG).json()["status"] == "retryable"
+    resume(engine, jid, actor="orchestrator")
+    vids.fail_at = None
+    out = c.post("/produce/next", headers=AG).json()
+    assert out["status"] == "awaiting_approval" and out["media_reused"] == 2 and out["media_made"] == 1
+    assert calls["plan"] == 1                          # stem niet opnieuw gemaakt → zelfde clipduren
+    assert out["clip_seconds"] == [4, 6, 5]
+
+
+def test_video_mode_kill_switch_skips_balance_and_quotes(video, engine):
+    c, vids, _calls, _s, data, policy = video
+    jid = scripted_job(engine, data)
+    policy.set("production_enabled: true", "production_enabled: false")
+    out = c.post("/produce/next", headers=AG).json()
+    assert out["status"] == "blocked_budget" and vids.quotes == [] and vids.calls == []

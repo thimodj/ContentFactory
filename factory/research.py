@@ -13,7 +13,7 @@ import re
 import urllib.parse
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
@@ -39,6 +39,21 @@ class ResearchSettings(_Frozen):
     avoid: tuple[str, ...] = ()
 
 
+class LengthTarget(_Frozen):
+    min: int = Field(ge=10, le=120)
+    max: int = Field(ge=10, le=120)
+
+
+class ProductionSettings(_Frozen):
+    mode: Literal["video", "images"] = "images"
+    video_model: str = "seedance_2_5"
+    resolution: Literal["480p", "720p", "1080p"] = "720p"
+    min_clip_seconds: int = Field(4, ge=2, le=15)
+    max_clip_seconds: int = Field(10, ge=2, le=15)
+    target_seconds: LengthTarget = LengthTarget(min=25, max=60)
+    style: str = Field("", max_length=600)
+
+
 class Strategy(_Frozen):
     version: int
     market: str
@@ -46,6 +61,7 @@ class Strategy(_Frozen):
     niche: str | None = None
     niche_candidates: tuple[str, ...] = ()
     research: ResearchSettings
+    production: ProductionSettings = ProductionSettings()
 
 
 def load_strategy(path: Path = STRATEGY_PATH) -> Strategy:

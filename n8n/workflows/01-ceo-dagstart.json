@@ -264,7 +264,7 @@
       "parameters": {
         "source": "database",
         "workflowId": "{{WF:03 · Script}}",
-        "mode": "once",
+        "mode": "each",
         "options": {
           "waitForSubWorkflow": true
         }
@@ -273,7 +273,7 @@
       "type": "n8n-nodes-base.executeWorkflow",
       "typeVersion": 1,
       "position": [
-        1920,
+        2160,
         0
       ]
     },
@@ -281,16 +281,28 @@
       "parameters": {
         "source": "database",
         "workflowId": "{{WF:04 · Productie}}",
-        "mode": "once",
+        "mode": "each",
         "options": {
-          "waitForSubWorkflow": false
+          "waitForSubWorkflow": true
         }
       },
       "name": "Productie starten",
       "type": "n8n-nodes-base.executeWorkflow",
       "typeVersion": 1,
       "position": [
-        2160,
+        2400,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Eén item per geplande video → script en productie lopen zo vaak, na elkaar.\nconst n = Math.max(0, Math.min(4, Number($('Dagplan vastleggen').first().json.videos_today) || 0));\nreturn Array.from({ length: n }, (_, i) => ({ json: { video_nr: i + 1, van: n } }));"
+      },
+      "name": "Eén item per video",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1920,
         0
       ]
     }
@@ -407,7 +419,7 @@
       "main": [
         [
           {
-            "node": "Script schrijven",
+            "node": "Eén item per video",
             "type": "main",
             "index": 0
           }
@@ -419,6 +431,17 @@
         [
           {
             "node": "Productie starten",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Eén item per video": {
+      "main": [
+        [
+          {
+            "node": "Script schrijven",
             "type": "main",
             "index": 0
           }

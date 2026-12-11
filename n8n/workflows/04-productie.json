@@ -37,10 +37,10 @@
           ]
         },
         "options": {
-          "timeout": 2400000
+          "timeout": 7200000
         }
       },
-      "name": "Beelden + video maken",
+      "name": "Clips + video maken",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -57,7 +57,7 @@
       "main": [
         [
           {
-            "node": "Beelden + video maken",
+            "node": "Clips + video maken",
             "type": "main",
             "index": 0
           }
@@ -68,7 +68,7 @@
       "main": [
         [
           {
-            "node": "Beelden + video maken",
+            "node": "Clips + video maken",
             "type": "main",
             "index": 0
           }

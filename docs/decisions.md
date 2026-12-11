@@ -79,3 +79,8 @@ Elke beslissing: datum, besluit, waarom, wanneer herzien.
 - **Voorstel:** OpenAI wordt aangeroepen door de toolbox zelf (niet door n8n), met de sleutel in Windows Credential Manager en een eigen providerplafond in policy.yaml. Zelfde idee → twee scripts (Claude/OpenAI), eigenaar kiest blind welke beter is.
 - **Waarom:** n8n houdt dan geen extra betaalsleutel; de toolbox ziet de echte respons (geen vertrouwen op doorgegeven usage).
 - **Nodig van eigenaar:** OpenAI API-sleutel met uitgavenlimiet; akkoord voor de policy-regel en het plafond.
+
+## 2026-12-11 — Volledig geanimeerd met Seedance 2.5, 4 video's per dag
+- **Besluit (eigenaar):** elke scène een Seedance 2.5-clip; 4 video's per dag, zelfde video op alle kanalen; werken tot de 3000 credits van het abonnement op zijn.
+- **Uitvoering:** 720p (7 credits/s) en opschalen bij montage; clipduur = duur van de gesproken tekst (afgerond, 4–10 s), zodat er geen seconden te veel betaald worden; saldocheck per video vóór de eerste clip.
+- **Gevolg:** ±14 video's per maand (±3–4 dagen bij 4/dag), daarna staat productie stil tot de credits vernieuwen. Stilstaand-beeld-stand (`mode: images`) blijft beschikbaar als goedkope terugval.

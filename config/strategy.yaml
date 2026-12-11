@@ -20,3 +20,14 @@ research:
     - politics and elections
     - real people in a negative light
     - copyrighted characters, music or footage
+
+production:                    # eigenaar 2026-12-11: volledig geanimeerd met Seedance 2.5
+  mode: video                  # video = elke scène een AI-clip · images = stilstaand beeld + zoom
+  video_model: seedance_2_5
+  resolution: 720p             # 7 credits/s; render schaalt op naar 1080×1920 (1080p kost 16 credits/s)
+  min_clip_seconds: 4          # kortere scènes worden een clip van 4 s, ingekort in de montage
+  max_clip_seconds: 10
+  target_seconds: {min: 25, max: 35}   # ±210 credits per video → ±14 video's per 3000 credits
+  style: >-
+    Cinematic, photorealistic, smooth slow camera motion, natural light physics,
+    rich deep colors, no text, no captions, no logos, no watermarks, no recognizable people.

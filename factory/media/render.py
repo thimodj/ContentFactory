@@ -13,11 +13,16 @@ from pathlib import Path
 from .ff import measure_loudness, probe, run_ffmpeg
 
 MOTIONS = ("zoom_in", "zoom_out", "pan_left", "pan_right")
+VIDEO_SUFFIXES = {".mp4", ".mov", ".webm", ".m4v", ".mkv"}
+
+
+def is_video(path: Path) -> bool:
+    return Path(path).suffix.lower() in VIDEO_SUFFIXES
 
 
 @dataclass(frozen=True)
 class Scene:
-    image: Path
+    image: Path                  # stilstaand beeld óf videoclip (op extensie herkend)
     weight: float = 1.0          # relatieve duur
     motion: str = "auto"         # zoom_in | zoom_out | pan_left | pan_right | auto
 
@@ -100,6 +105,15 @@ def render_short(scenes: list[Scene], voiceover: Path, out: Path, *,
     parts: list[str] = []
     for i, (sc, nf) in enumerate(zip(scenes, frames, strict=True)):
         args += ["-i", str(Path(sc.image).resolve())]
+        if is_video(sc.image):
+            # Clip: eigen geluid weg (niet gemapt), naar fps/formaat, te kort → laatste frame vasthouden,
+            # dan exact op scèneduur afknippen.
+            parts.append(
+                f"[{i}:v]fps={spec.fps},scale={W}:{H}:force_original_aspect_ratio=increase,"
+                f"crop={W}:{H},setsar=1,tpad=stop_mode=clone:stop_duration={nf / spec.fps + 1:.2f},"
+                f"trim=end_frame={nf},setpts=PTS-STARTPTS,format=yuv420p[v{i}]"
+            )
+            continue
         motion = MOTIONS[i % len(MOTIONS)] if sc.motion == "auto" else sc.motion
         parts.append(
             f"[{i}:v]scale={W * 2}:{H * 2}:force_original_aspect_ratio=increase,"

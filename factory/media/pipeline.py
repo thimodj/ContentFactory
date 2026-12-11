@@ -10,7 +10,7 @@ from pathlib import Path
 from .captions import write_ass
 from .qa import QAReport, QASpec, check_short
 from .render import RenderSpec, Scene, render_short
-from .transcribe import glossary_prompt, script_match_ratio, transcribe_words
+from .transcribe import glossary_prompt, scene_spans, script_match_ratio, transcribe_words
 from .tts import DEFAULT_VOICE, KokoroTTS
 
 
@@ -20,6 +20,50 @@ class ShortResult:
     voiceover: Path
     captions: Path
     qa: QAReport
+
+
+@dataclass
+class VoicePlan:
+    voiceover: Path
+    words: list
+    match: float
+    duration: float              # voice-over + staart (= videolengte)
+    spans: list[float]           # duur per scène
+
+
+def plan_voice(scene_texts: list[str], workdir: Path, *, voice: str = DEFAULT_VOICE, speed: float = 1.0,
+               tts: KokoroTTS | None = None, render_spec: RenderSpec = RenderSpec()) -> VoicePlan:
+    """Lokaal en gratis: stem + woord-timestamps + scèneduren. Gebeurt vóór betaalde beelden/clips."""
+    from .ff import probe
+
+    workdir = Path(workdir)
+    workdir.mkdir(parents=True, exist_ok=True)
+    script = " ".join(t.strip() for t in scene_texts)
+    tts = tts or KokoroTTS()
+    voice_path = tts.synthesize(script, workdir / "voiceover.wav", voice=voice, speed=speed)
+    words = transcribe_words(voice_path, initial_prompt=glossary_prompt(script))
+    (workdir / "words.json").write_text(
+        json.dumps([asdict(w) for w in words], ensure_ascii=False, indent=1), encoding="utf-8")
+    total = probe(voice_path).duration + render_spec.tail_seconds
+    return VoicePlan(voice_path, words, script_match_ratio(script, words), total,
+                     scene_spans(scene_texts, words, total))
+
+
+def assemble(plan: VoicePlan, media: list[Path], workdir: Path, *, motions: list[str] | None = None,
+             render_spec: RenderSpec = RenderSpec(), qa_spec: QASpec = QASpec()) -> ShortResult:
+    """Montage van beelden/clips op de scèneduren van de voice-over, met ondertitels en QA."""
+    workdir = Path(workdir)
+    motions = motions or ["auto"] * len(media)
+    if len(plan.spans) != len(media) or len(motions) != len(media):
+        raise ValueError("aantal scènes, media en motions moet gelijk zijn")
+    ass = write_ass(plan.words, workdir / "captions.ass", width=render_spec.width, height=render_spec.height)
+    scenes = [Scene(Path(m), weight=max(w, 0.1), motion=mo) for m, w, mo in zip(media, plan.spans, motions)]
+    video = render_short(scenes, plan.voiceover, workdir / "short.mp4", captions_ass=ass, spec=render_spec)
+    report = check_short(video, qa_spec, script_match=plan.match)
+    (workdir / "qa.json").write_text(json.dumps(
+        {"passed": report.passed, "issues": [asdict(i) for i in report.issues], "info": report.info},
+        ensure_ascii=False, indent=1), encoding="utf-8")
+    return ShortResult(video=video, voiceover=plan.voiceover, captions=ass, qa=report)
 
 
 def build_short(script: str, images: list[Path], workdir: Path, *, voice: str = DEFAULT_VOICE,

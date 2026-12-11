@@ -117,3 +117,34 @@ def script_match_ratio(script: str, words: list[Word]) -> float:
     if not a and not b:
         return 1.0
     return difflib.SequenceMatcher(a=a, b=b, autojunk=False).ratio()
+
+
+def scene_spans(scene_texts: list[str], words: list[Word], total: float) -> list[float]:
+    """Duur per scène (seconden, som = total) uit de woord-timestamps van de voice-over.
+    Scènegrens = starttijd van het eerste herkende woord van de volgende scène; niet herkend →
+    evenredig naar aantal woorden."""
+    if not scene_texts:
+        return []
+    script_tok: list[int] = []
+    for k, t in enumerate(scene_texts):
+        script_tok += [k] * len(_norm(t))
+    heard: list[str] = []
+    times: list[float] = []
+    for w in words:
+        for tok in _norm(w.text):
+            heard.append(tok)
+            times.append(float(w.start))
+    flat = [tok for t in scene_texts for tok in _norm(t)]
+    start_of: dict[int, float] = {}
+    for blk in difflib.SequenceMatcher(a=flat, b=heard, autojunk=False).get_matching_blocks():
+        for j in range(blk.size):
+            k = script_tok[blk.a + j]
+            start_of.setdefault(k, times[blk.b + j])
+    counts = [max(len(_norm(t)), 1) for t in scene_texts]
+    bounds = [0.0]
+    for k in range(1, len(scene_texts)):
+        prop = total * sum(counts[:k]) / sum(counts)
+        b = start_of.get(k, prop)
+        bounds.append(min(max(b, bounds[-1] + 0.5), total - 0.5 * (len(scene_texts) - k)))
+    bounds.append(total)
+    return [round(bounds[i + 1] - bounds[i], 3) for i in range(len(scene_texts))]

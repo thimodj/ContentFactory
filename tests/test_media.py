@@ -84,3 +84,38 @@ def test_render_rejects_missing_image(assets, tmp_path):
     _, _, voice = assets
     with pytest.raises(FileNotFoundError):
         render_short([Scene(Path("nope.png"))], voice, tmp_path / "x.mp4", spec=FAST)
+
+
+@needs_ffmpeg
+def test_render_mixes_video_clips_and_images(assets, tmp_path):
+    """Clip met eigen geluid + te korte clip + beeld → exacte lengte, alleen voice-over als geluid."""
+    d, imgs, voice = assets
+    long_clip, short_clip = tmp_path / "long.mp4", tmp_path / "short.mp4"
+    run_ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=720x1280:r=24:d=3", "-f", "lavfi", "-i", "sine=f=1000:d=3",
+                "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-shortest", str(long_clip)])
+    run_ffmpeg(["-f", "lavfi", "-i", "testsrc=s=640x360:r=25:d=0.5", "-c:v", "libx264", "-preset", "ultrafast",
+                str(short_clip)])
+    scenes = [Scene(long_clip, weight=1.0), Scene(short_clip, weight=1.5), Scene(imgs[0], weight=0.9)]
+    out = render_short(scenes, voice, tmp_path / "mix.mp4", spec=FAST)
+    info = probe(out)
+    assert (info.width, info.height) == (360, 640)
+    assert abs(info.duration - 3.4) < 0.15
+    loud = check_short(out, QASpec(width=360, height=640, min_seconds=1, max_seconds=10)).info
+    assert loud["black_seconds"] < 0.5
+
+
+def test_scene_spans_follow_word_timestamps():
+    from factory.media.transcribe import scene_spans
+    texts = ["Tonight the sky.", "Comets leave dust.", "Look up at 2 a.m."]
+    heard = [Word(0.0, 0.3, "Tonight"), Word(0.3, 0.6, "the"), Word(0.6, 1.0, "sky."),
+             Word(2.0, 2.4, "Comets"), Word(2.4, 2.8, "leave"), Word(2.8, 3.2, "dust."),
+             Word(5.0, 5.2, "Look"), Word(5.2, 5.4, "up"), Word(5.4, 5.6, "at"), Word(5.6, 5.8, "two"),
+             Word(5.8, 6.2, "a.m.")]
+    spans = scene_spans(texts, heard, 7.0)
+    assert spans == [2.0, 3.0, 2.0] and abs(sum(spans) - 7.0) < 1e-9
+
+
+def test_scene_spans_fallback_when_unrecognized():
+    from factory.media.transcribe import scene_spans
+    spans = scene_spans(["one two", "three four", "five six seven eight"], [], 8.0)
+    assert spans == [2.0, 2.0, 4.0]

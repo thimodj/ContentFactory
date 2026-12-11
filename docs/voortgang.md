@@ -112,3 +112,14 @@ Live bijgehouden tijdens het bouwen. Nieuwste bovenaan.
 - ✅ Media-QA ving een echte fout: Whisper kreeg het begin van het script als `initial_prompt` en sloeg daardoor de eerste ±14 s over (ondertitels ontbraken). Nu alleen een woordenlijst met namen; getallen tellen gelijk (13th = thirteenth). Match 74% → **98,7%**.
 - ✅ Video "Tonight's Shooting Stars…" (40 s, 1080×1920, −14,4 LUFS) staat in **AWAITING_APPROVAL**. 158 tests.
 - ⏳ Eigenaar: `python -m factory review` → goedkeuren; zelf uploaden vóór 13 december (publiceren is nog niet gebouwd).
+
+### Volledig geanimeerd (Seedance 2.5) — 2026-12-11
+- ✅ Eigenaar: video's volledig geanimeerd met **Seedance 2.5**, **4 per dag**, elke video naar alle kanalen; doorwerken tot de 3000 abonnementscredits op zijn (geen extra credits kopen).
+- ✅ Quotes (gratis): Seedance 2.5 = 7 credits/s bij 720p (zonder eigen audio; 1080p 16/s, 480p 3/s). Saldo 3003,75 credits → ±14 video's van ±30 s.
+- ✅ policy.yaml (eigenaar-akkoord): maand €130, dag €50, per video €14, per call €3,50, Higgsfield €108 (= abonnement), seedance_2_5 toegestaan, max 4 video's/dag, max 4 posts/dag per kanaal.
+- ✅ strategy.yaml `production`: mode video, 720p, clips 4–10 s, doellengte 25–35 s, vaste stijlzin.
+- ✅ Productie (video): eerst voice-over (gratis) → duur per scène uit woord-timestamps → saldocheck voor álle clips (anders niet beginnen) → per scène een clip van precies de benodigde lengte → montage (clips geschaald naar 1080×1920, eigen geluid weg, te korte clip houdt laatste frame vast) → QA. Stem klopt niet → stoppen vóór betaling. Hervatten hergebruikt stem en clips.
+- ✅ Scriptwriter: lengte uit strategy, max 25 woorden per scène, kosten in credits geschat; prompt beschrijft bewegende shots.
+- ✅ CEO: script + productie draaien per geplande video (max 4), na elkaar. 167 tests.
+- ⏳ Eerste geanimeerde testvideo (±210 credits), daarna dagelijkse stand aan.
+- ⏳ Scripts via ChatGPT: wacht op OpenAI-API-sleutel.

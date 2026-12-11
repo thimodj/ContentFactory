@@ -1,19 +1,31 @@
 """Productie: van gecontroleerd script (SCRIPT_QA) naar video die op de eigenaar wacht (AWAITING_APPROVAL).
 
-1. SCRIPT_QA → ASSETS.
-2. Per scène één beeld via de PaidCallGateway (Budget Guard). Al aanwezige beelden worden niet
-   opnieuw gemaakt: een herstart na een fout betaalt nooit dubbel.
-3. Voice-over (lokaal), captions, render, media-QA (lokaal, gratis).
-4. QA OK → RENDERED → MEDIA_QA → AWAITING_APPROVAL. QA niet OK → terug naar ASSETS (gratis opnieuw
-   renderen); na MAX_RENDER_ATTEMPTS → FAILED.
-Geld op / geweigerd → BLOCKED_BUDGET; Higgsfield-fout → FAILED_RETRYABLE (hervatten kan).
+Twee standen (config/strategy.yaml → production.mode):
+
+video (standaard sinds 2026-12-11) — elke scène een AI-clip (Seedance 2.5):
+  1. SCRIPT_QA → ASSETS.
+  2. Voice-over + woord-timestamps (lokaal, gratis) → duur per scène. Klopt de stem niet met het
+     script, dan stopt het hier, vóórdat er iets betaald is. Het plan wordt bewaard, zodat clipduren
+     bij hervatten gelijk blijven.
+  3. Saldocheck: zijn er niet genoeg Higgsfield-credits voor álle nog te maken clips, dan begint
+     de video niet (BLOCKED_BUDGET) — nooit een half betaalde video.
+  4. Per scène één clip van precies de benodigde lengte via de PaidCallGateway (Budget Guard).
+  5. Montage op de voice-over, ondertitels, media-QA.
+
+images — per scène één stilstaand beeld met zoom/pan (oude stand, goedkoop).
+
+Altijd: bestaande media worden niet opnieuw betaald; een aangemaakte maar niet opgehaalde job wordt
+bij hervatten gratis opgehaald. Budget → BLOCKED_BUDGET; Higgsfield/download/render → FAILED_RETRYABLE;
+media-QA niet OK → één gratis hermontage, daarna FAILED.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import re
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Callable
 
@@ -24,12 +36,18 @@ from .budget import BudgetDenied
 from .gateway import PaidCallGateway
 from .jobs import State, get_job, list_jobs, transition
 from .providers.higgsfield import HiggsfieldError, HiggsfieldJobFailed, HiggsfieldPending
+from .research import ProductionSettings
 from .scriptwriter import IMAGE_MODEL, _job_payload, _set_payload
 
 ACTOR = "n8n:producer"
 MAX_RENDER_ATTEMPTS = 2
+MIN_VOICE_MATCH = 0.85
 IMAGE_PARAMS = {"aspect_ratio": "9:16", "resolution": "2k"}
 _IMG_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
+_VID_SUFFIXES = {".mp4", ".mov", ".webm", ".m4v"}
+CAMERA = {"zoom_in": "slow camera push-in", "zoom_out": "slow camera pull-back",
+          "pan_left": "slow camera pan to the left", "pan_right": "slow camera pan to the right",
+          "auto": "slow cinematic camera movement"}
 
 
 class ProductionError(Exception):
@@ -42,6 +60,19 @@ class Outcome:
     detail: dict[str, Any]
 
 
+@dataclass
+class Tools:
+    """Alles wat de productie van buiten nodig heeft (in tests te vervangen)."""
+    gateway: PaidCallGateway
+    downloader: Callable
+    render_fn: Callable | None = None              # stand images: build_short
+    plan_voice: Callable | None = None             # stand video: pipeline.plan_voice
+    assemble: Callable | None = None               # stand video: pipeline.assemble
+    collect: Callable[[str], list[str]] | None = None
+    balance: Callable[[], Decimal] | None = None   # None = saldocheck overslaan (bv. kill-switch dicht)
+    quote: Callable[[str, dict], Decimal] | None = None
+
+
 def pick_job(engine: Engine) -> dict | None:
     """Eerst een onderbroken productie (ASSETS), dan het oudste klaarstaande script (SCRIPT_QA)."""
     for state in (State.ASSETS, State.SCRIPT_QA):
@@ -51,9 +82,9 @@ def pick_job(engine: Engine) -> dict | None:
     return None
 
 
-def _existing_image(assets: Path, i: int) -> Path | None:
+def _existing(assets: Path, i: int, suffixes: set[str]) -> Path | None:
     for f in sorted(assets.glob(f"scene-{i:02d}.*")):
-        if f.suffix.lower() in _IMG_SUFFIXES and f.stat().st_size > 0:
+        if f.suffix.lower() in suffixes and f.stat().st_size > 0:
             return f
     return None
 
@@ -68,11 +99,56 @@ def _retryable(engine: Engine, job_id: str, note: str, detail: dict) -> Outcome:
     return Outcome("retryable", detail)
 
 
-def produce(engine: Engine, job_id: str, *, gateway: PaidCallGateway, downloader: Callable, render_fn: Callable,
-            data_dir: Path, collect: Callable[[str], list[str]] | None = None, voice: str = "af_sarah") -> Outcome:
+def _blocked(engine: Engine, job_id: str, note: str, detail: dict) -> Outcome:
+    transition(engine, job_id, State.BLOCKED_BUDGET, actor=ACTOR, note=note[:500])
+    log_action(engine, "producer", "produce", job_id=job_id, outcome="denied",
+               detail={"status": "blocked_budget", **detail})
+    return Outcome("blocked_budget", detail)
+
+
+def video_prompt(scene: dict, style: str) -> str:
+    cam = CAMERA.get(scene.get("motion", "auto"), CAMERA["auto"])
+    return f"{scene['image_prompt'].strip().rstrip('.')}. {cam}. Vertical 9:16 shot. {style}".strip()[:1500]
+
+
+def clip_seconds(span: float, s: ProductionSettings) -> int:
+    return int(min(max(math.ceil(span - 0.05), s.min_clip_seconds), s.max_clip_seconds))
+
+
+def _media_requests(scenes: list[dict], settings: ProductionSettings, spans: list[float] | None
+                    ) -> list[tuple[str, dict]]:
+    """(model, params) per scène."""
+    if settings.mode == "images":
+        return [(IMAGE_MODEL, {"prompt": sc["image_prompt"], **IMAGE_PARAMS}) for sc in scenes]
+    assert spans is not None
+    return [(settings.video_model, {"prompt": video_prompt(sc, settings.style), "duration": clip_seconds(sp, settings),
+                                    "aspect_ratio": "9:16", "resolution": settings.resolution,
+                                    "generate_audio": False, "mode": "t2v"})
+            for sc, sp in zip(scenes, spans, strict=True)]
+
+
+def _load_or_plan_voice(engine: Engine, job_id: str, scenes: list[dict], workdir: Path, tools: Tools,
+                        voice: str, payload: dict) -> Any:
+    """Voice-plan hergebruiken (clipduren moeten bij hervatten gelijk blijven) of lokaal maken."""
+    from .media.captions import Word
+    from .media.pipeline import VoicePlan
+
+    plan_file = workdir / "voice_plan.json"
+    if plan_file.is_file() and (workdir / "voiceover.wav").is_file() and (workdir / "words.json").is_file():
+        d = json.loads(plan_file.read_text(encoding="utf-8"))
+        words = [Word(**w) for w in json.loads((workdir / "words.json").read_text(encoding="utf-8"))]
+        return VoicePlan(workdir / "voiceover.wav", words, d["match"], d["duration"], d["spans"])
+    plan = tools.plan_voice([s["narration"] for s in scenes], workdir, voice=voice)
+    plan_file.write_text(json.dumps({"match": plan.match, "duration": plan.duration, "spans": plan.spans}),
+                         encoding="utf-8")
+    return plan
+
+
+def produce(engine: Engine, job_id: str, *, tools: Tools, data_dir: Path,
+            settings: ProductionSettings = ProductionSettings(), voice: str = "af_sarah") -> Outcome:
     job = get_job(engine, job_id)
     if job["state"] == State.SCRIPT_QA:
-        transition(engine, job_id, State.ASSETS, actor=ACTOR, note="productie gestart")
+        transition(engine, job_id, State.ASSETS, actor=ACTOR, note=f"productie gestart ({settings.mode})")
     elif job["state"] != State.ASSETS:
         raise ProductionError(f"job staat in {job['state']}, verwacht SCRIPT_QA of ASSETS")
 
@@ -81,28 +157,59 @@ def produce(engine: Engine, job_id: str, *, gateway: PaidCallGateway, downloader
     if not script_file.is_file():
         transition(engine, job_id, State.FAILED, actor=ACTOR, note="script.json ontbreekt")
         return Outcome("failed", {"error": "script.json ontbreekt"})
-    script = json.loads(script_file.read_text(encoding="utf-8"))["script"]
-    scenes = script["scenes"]
+    scenes = json.loads(script_file.read_text(encoding="utf-8"))["script"]["scenes"]
+    workdir = data_dir / "jobs" / job_id / "render"
+    mode = payload.setdefault("production_mode", settings.mode)  # stand ligt vast per video
+    if mode != settings.mode:
+        settings = settings.model_copy(update={"mode": mode})
 
-    # ── beelden (betaald, per scène, idempotent) ──
+    # ── stap 1 (video): voice-over eerst, lokaal en gratis ──
+    plan = None
+    if mode == "video":
+        try:
+            plan = _load_or_plan_voice(engine, job_id, scenes, workdir, tools, voice, payload)
+        except Exception as e:  # noqa: BLE001 — lokaal, gratis opnieuw te proberen
+            return _retryable(engine, job_id, f"voice-over mislukt: {e!r}", {"error": f"voice: {e!r}"})
+        if plan.match < MIN_VOICE_MATCH:
+            transition(engine, job_id, State.FAILED, actor=ACTOR,
+                       note=f"voice-over wijkt af van script ({plan.match:.0%}); niets betaald")
+            return Outcome("failed", {"error": "voice-over wijkt af", "match": plan.match})
+
+    requests = _media_requests(scenes, settings, plan.spans if plan else None)
+    suffixes = _VID_SUFFIXES if mode == "video" else _IMG_SUFFIXES
     assets = data_dir / "jobs" / job_id / "assets"
     assets.mkdir(parents=True, exist_ok=True)
-    images: list[Path] = []
-    made, reused, collected, spent = 0, 0, 0, []
     pending: dict[str, str] = payload.setdefault("pending_images", {})
-    for i, sc in enumerate(scenes, 1):
-        have = _existing_image(assets, i)
-        if have:
-            images.append(have)
+    _set_payload(engine, job_id, payload)
+
+    # ── stap 2: saldocheck vóór de eerste betaalde clip ──
+    todo = [i for i in range(1, len(scenes) + 1) if not _existing(assets, i, suffixes) and str(i) not in pending]
+    if todo and tools.balance is not None and tools.quote is not None:
+        try:
+            need = sum((tools.quote(*requests[i - 1]) for i in todo), Decimal(0))
+            have = tools.balance()
+        except HiggsfieldError as e:
+            return _retryable(engine, job_id, f"saldo/prijs opvragen mislukt: {e}", {"error": str(e)})
+        if have < need:
+            return _blocked(engine, job_id, f"Higgsfield-credits op: nodig {need}, saldo {have}",
+                            {"credits_needed": str(need), "credits_balance": str(have)})
+
+    # ── stap 3: media per scène (betaald, idempotent) ──
+    media: list[Path] = []
+    made, reused, collected, spent = 0, 0, 0, []
+    for i, (model, params) in enumerate(requests, 1):
+        have_file = _existing(assets, i, suffixes)
+        if have_file:
+            media.append(have_file)
             reused += 1
             continue
-        if str(i) in pending and collect is not None:  # eerder betaald, resultaat nog niet opgehaald (gratis)
+        if str(i) in pending and tools.collect is not None:  # eerder betaald, nog niet opgehaald (gratis)
             hf_id = pending[str(i)]
             try:
-                urls = collect(hf_id)
+                urls = tools.collect(hf_id)
                 if not urls:
                     raise HiggsfieldPending(hf_id, "geen resultaat-URL")
-                f = downloader(urls[0], assets, f"scene-{i:02d}")
+                f = tools.downloader(urls[0], assets, f"scene-{i:02d}")
             except HiggsfieldJobFailed:
                 pending.pop(str(i))       # echt mislukt → hieronder opnieuw maken
                 _set_payload(engine, job_id, payload)
@@ -112,16 +219,15 @@ def produce(engine: Engine, job_id: str, *, gateway: PaidCallGateway, downloader
             else:
                 pending.pop(str(i))
                 _set_payload(engine, job_id, payload)
-                images.append(Path(f))
+                media.append(Path(f))
                 collected += 1
                 continue
-        request = {"params": {"prompt": sc["image_prompt"], **IMAGE_PARAMS}, "wait_timeout": "10m"}
+        request = {"params": params, "wait_timeout": "20m" if mode == "video" else "10m"}
         try:
-            res = gateway.call("higgsfield", IMAGE_MODEL, request, agent="producer", job_id=job_id,
-                               purpose=f"scene {i}/{len(scenes)}")
+            res = tools.gateway.call("higgsfield", model, request, agent="producer", job_id=job_id,
+                                     purpose=f"scene {i}/{len(requests)}")
         except BudgetDenied as e:
-            transition(engine, job_id, State.BLOCKED_BUDGET, actor=ACTOR, note=f"scène {i}: {e}"[:500])
-            return Outcome("blocked_budget", {"scene": i, "reason": str(e.reason), "message": str(e)})
+            return _blocked(engine, job_id, f"scène {i}: {e}", {"scene": i, "reason": str(e.reason), "message": str(e)})
         except HiggsfieldPending as e:
             pending[str(i)] = e.job_id    # betaald; bij hervatten gratis ophalen i.p.v. opnieuw maken
             _set_payload(engine, job_id, payload)
@@ -133,27 +239,32 @@ def produce(engine: Engine, job_id: str, *, gateway: PaidCallGateway, downloader
         try:
             if not urls:
                 raise HiggsfieldError("geen resultaat-URL")
-            f = downloader(urls[0], assets, f"scene-{i:02d}")
+            f = tools.downloader(urls[0], assets, f"scene-{i:02d}")
         except (OSError, HiggsfieldError) as e:  # al betaald → onthouden en later gratis opnieuw ophalen
             pending[str(i)] = str(res.output.get("job_id", ""))
             _set_payload(engine, job_id, payload)
             return _retryable(engine, job_id, f"download scène {i}: {e}", {"scene": i, "error": f"download: {e}"})
-        images.append(Path(f))
+        media.append(Path(f))
         made += 1
 
-    # ── voice-over + render + QA (lokaal, gratis) ──
-    narration = " ".join(s["narration"].strip() for s in scenes)
-    weights = [float(max(_words(s["narration"]), 1)) for s in scenes]
+    # ── stap 4: montage + QA (lokaal, gratis) ──
     motions = [s.get("motion", "auto") for s in scenes]
-    workdir = data_dir / "jobs" / job_id / "render"
     try:
-        res = render_fn(narration, images, workdir, voice=voice, weights=weights, motions=motions)
+        if mode == "video":
+            res = tools.assemble(plan, media, workdir, motions=motions)
+        else:
+            narration = " ".join(s["narration"].strip() for s in scenes)
+            weights = [float(max(_words(s["narration"]), 1)) for s in scenes]
+            res = tools.render_fn(narration, media, workdir, voice=voice, weights=weights, motions=motions)
     except Exception as e:  # noqa: BLE001 — lokale render: gratis opnieuw te proberen
         return _retryable(engine, job_id, f"render mislukt: {e!r}", {"error": f"render: {e!r}"})
     video_rel = Path(res.video).resolve().relative_to(data_dir.resolve()).as_posix()
-    qa = {"passed": res.qa.passed, "issues": [i.__dict__ for i in res.qa.issues], "info": res.qa.info}
-    detail = {"video": video_rel, "images_made": made, "images_reused": reused, "images_collected": collected,
-              "image_costs_eur": spent, "qa": qa}
+    qa = {"passed": res.qa.passed, "issues": [asdict(i) if hasattr(i, "__dataclass_fields__") else i.__dict__
+                                              for i in res.qa.issues], "info": res.qa.info}
+    detail = {"mode": mode, "video": video_rel, "media_made": made, "media_reused": reused,
+              "media_collected": collected, "media_costs_eur": spent, "qa": qa}
+    if plan is not None:
+        detail["clip_seconds"] = [p["duration"] for _m, p in requests]
 
     attempts = int(payload.get("render_attempts", 0)) + 1
     payload.update({"render_attempts": attempts, "video": video_rel, "media_qa": qa})

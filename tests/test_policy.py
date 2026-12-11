@@ -14,7 +14,7 @@ def test_real_policy_is_valid_and_safe_by_default(real_policy_path):
     # Veilige standaard: kill-switch dicht, menselijke goedkeuring aan.
     assert policy.production_enabled is False
     assert policy.production.require_human_approval is True
-    assert policy.budget.monthly_cap_eur == Decimal("100")
+    assert policy.budget.monthly_cap_eur == Decimal("130")  # eigenaar 2026-12-11 (Higgsfield €108 + tekst-AI)
 
 
 def test_floats_become_exact_decimals():

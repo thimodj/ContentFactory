@@ -35,7 +35,7 @@ from .ceo import compute_status, latest_plan, record_plan
 from .db import cost_ledger
 from .llm_cost import UnknownModel, actual_eur, estimate_eur
 from .money import to_micros
-from .production import ProductionError, pick_job, produce
+from .production import ProductionError, Tools, pick_job, produce
 from .scriptwriter import SubmitIn, next_job, submit_script
 from .research import (ReportIn, SourcesUnavailable, build_context, claim_sources, load_strategy,
                        process_report, store_sources)
@@ -136,6 +136,8 @@ def create_app(
     stop_file: Path | None = STOP_FILE,
     data_dir: Path = DATA_DIR,
     render_fn: Callable | None = None,
+    plan_voice_fn: Callable | None = None,
+    assemble_fn: Callable | None = None,
     providers: dict[str, Provider] | None = None,
     downloader: Callable = download,
 ) -> FastAPI:
@@ -328,9 +330,12 @@ def create_app(
 
     # ── scriptwriter ──
     def _length_bounds() -> tuple[int, int]:
+        """Videolengte: doel uit strategy.yaml, binnen de grenzen van policy.yaml."""
         p, _h = policy_loader()
         v = p.learning.video_length_seconds
-        return v.min, v.max
+        t = load_strategy().production.target_seconds
+        lo, hi = max(v.min, t.min), min(v.max, t.max)
+        return (lo, hi) if lo <= hi else (v.min, v.max)
 
     @app.post("/script/next")
     def script_next(_: Annotated[str, Depends(agent_auth)], job_id: str | None = None) -> dict:
@@ -358,7 +363,8 @@ def create_app(
         try:
             return submit_script(engine, body, fetched=fetched, out_dir=data_dir / "jobs" / body.job_id / "script",
                                  min_s=lo, max_s=hi, eur_per_credit=hf.eur_per_credit if hf else None,
-                                 per_job_cap_eur=p.budget.per_job_cap_eur, model=row["model"])
+                                 per_job_cap_eur=p.budget.per_job_cap_eur, model=row["model"],
+                                 video=prod if (prod := load_strategy().production).mode == "video" else None)
         except (KeyError, TransitionError) as e:
             raise HTTPException(409, str(e)) from e
 
@@ -379,14 +385,26 @@ def create_app(
                 job = pick_job(engine)
             if job is None:
                 return {"job_id": None, "status": "nothing_to_do"}
-            if render_fn is None:
-                from .media.pipeline import build_short as fn
-            else:
-                fn = render_fn
+            from .media import pipeline
+
+            strategy = load_strategy()
+            hf = providers.get("higgsfield")
+            p, _h = policy_loader()
+            hfp = p.providers.get("higgsfield")
+            model = strategy.production.video_model if strategy.production.mode == "video" else "nano_banana_3"
+            paid_ok = (p.production_enabled and not (stop_file is not None and stop_file.exists())
+                       and hfp is not None and hfp.enabled
+                       and model in hfp.allowed_models)
+            tools = Tools(gateway=gateway, downloader=downloader,
+                          render_fn=render_fn or pipeline.build_short,
+                          plan_voice=plan_voice_fn or pipeline.plan_voice,
+                          assemble=assemble_fn or pipeline.assemble,
+                          collect=getattr(hf, "collect", None),
+                          # Saldo/prijs alleen opvragen als betaalde calls echt mogen (anders niets naar Higgsfield).
+                          balance=getattr(hf, "balance", None) if paid_ok else None,
+                          quote=getattr(hf, "quote_credits", None) if paid_ok else None)
             try:
-                hf = providers.get("higgsfield")
-                out = produce(engine, job["id"], gateway=gateway, downloader=downloader, render_fn=fn,
-                              data_dir=data_dir, collect=getattr(hf, "collect", None))
+                out = produce(engine, job["id"], tools=tools, data_dir=data_dir, settings=strategy.production)
             except (ProductionError, TransitionError) as e:
                 raise HTTPException(409, str(e)) from e
             return {"job_id": job["id"], "title": job["title"], "status": out.status, **out.detail}

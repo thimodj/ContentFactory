@@ -409,6 +409,17 @@ class HiggsfieldProvider(Provider):
             raise HiggsfieldPending(job_id, f"status '{status or 'onbekend'}'")
         return job
 
+    def balance(self) -> Decimal:
+        """Gratis: huidig creditsaldo van het account (`account status`)."""
+        data = self._json(["account", "status"])
+        try:
+            credits = Decimal(str(data["credits"]))
+        except (KeyError, TypeError, ArithmeticError) as e:
+            raise HiggsfieldError(f"onverwacht antwoord van account status: {str(data)[:200]}") from e
+        if credits < 0:
+            raise HiggsfieldError(f"negatief saldo gemeld: {credits}")
+        return credits
+
     def collect(self, job_id: str, wait: str = "2m") -> list[str]:
         """Gratis: resultaat-URL's van een eerder aangemaakte job ophalen."""
         if not JOB_ID_RE.match(job_id) or not re.fullmatch(r"\d{1,3}[smh]", wait):
