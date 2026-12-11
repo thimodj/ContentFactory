@@ -309,3 +309,18 @@ def test_video_prompt_does_not_repeat_style():
     assert once.count("Cinematic") == 1 and "slow camera push-in" in once
     added = video_prompt({"image_prompt": "Low sun over snow", "motion": "pan_left"}, style)
     assert added.endswith(style)
+
+
+def test_export_for_upload(engine, tmp_path):
+    from factory.review import export_for_upload
+    jid = create_job(engine, "t")
+    (tmp_path / "jobs" / jid / "script").mkdir(parents=True)
+    (tmp_path / "jobs" / jid / "render").mkdir(parents=True)
+    (tmp_path / "jobs" / jid / "render" / "short.mp4").write_bytes(b"mp4")
+    s = {"title": "Why the Sun 'Stands Still' on Dec/21?", "caption": "Look up!", "hashtags": ["space", "#sun"],
+         "claims": [{"text": "x", "source": "https://a.example"}], "scenes": []}
+    (tmp_path / "jobs" / jid / "script" / "script.json").write_text(json.dumps({"script": s}), encoding="utf-8")
+    out = export_for_upload(tmp_path, get_job(engine, jid), dest=tmp_path / "up")
+    assert out.read_bytes() == b"mp4" and "/" not in out.name and "?" not in out.name
+    txt = out.with_suffix(".txt").read_text(encoding="utf-8")
+    assert "Look up!" in txt and "#space #sun" in txt

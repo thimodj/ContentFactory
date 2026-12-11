@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import html
 import json
+import re
+import shutil
+from datetime import date
 from pathlib import Path
 
 from sqlalchemy import Engine
@@ -57,3 +60,30 @@ h2{{font-size:18px;margin-top:28px}}</style></head><body>
 
 def pending(engine: Engine) -> list[dict]:
     return sorted(list_jobs(engine, State.AWAITING_APPROVAL), key=lambda j: j["created_at"])
+
+
+UPLOAD_DIR = Path.home() / "Videos" / "ContentFactory"
+
+
+def _safe_name(title: str) -> str:
+    name = re.sub(r"[^A-Za-z0-9 _-]+", "", title).strip()
+    return re.sub(r"\s+", " ", name)[:80] or "video"
+
+
+def export_for_upload(data_dir: Path, job: dict, dest: Path = UPLOAD_DIR) -> Path:
+    """Goedgekeurde video + post-tekst naar een makkelijke map voor handmatig uploaden."""
+    jid = job["id"]
+    video = data_dir / "jobs" / jid / "render" / "short.mp4"
+    if not video.is_file():
+        raise FileNotFoundError(video)
+    s = json.loads((data_dir / "jobs" / jid / "script" / "script.json").read_text(encoding="utf-8"))["script"]
+    dest.mkdir(parents=True, exist_ok=True)
+    stem = f"{date.today().isoformat()} {_safe_name(s.get('title') or job['title'])}"
+    out = dest / f"{stem}.mp4"
+    shutil.copy2(video, out)
+    tags = " ".join(("#" + t.lstrip("#")) for t in s.get("hashtags", []))
+    sources = "\n".join(f"- {c['text']} ({c['source']})" for c in s.get("claims", []))
+    (dest / f"{stem}.txt").write_text(
+        f"TITEL\n{s.get('title', '')}\n\nPOST-TEKST (kopiëren)\n{s.get('caption', '')}\n\n{tags}\n\n"
+        f"BRONNEN (voor jezelf)\n{sources}\n", encoding="utf-8")
+    return out
