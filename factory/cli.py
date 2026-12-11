@@ -104,13 +104,18 @@ def cmd_job_approve(a, engine) -> None:  # noqa: ANN001
 def cmd_review(_a, engine) -> None:  # noqa: ANN001
     import os
 
-    from .review import UPLOAD_DIR, build_page, export_for_upload, pending
+    from .review import UPLOAD_DIR, build_page, export_approved, pending
 
-    exported = False
+    def export_all() -> list:
+        files = export_approved(engine, DATA_DIR)
+        for f in files:
+            print(f"  ✔ klaar om te uploaden: {f.name}")
+        return files
+
+    exported = bool(export_all())  # eerder goedgekeurd maar nog niet gekopieerd
     jobs = pending(engine)
     if not jobs:
-        print("Geen video's die op goedkeuring wachten.")
-        return
+        print("Geen nieuwe video's die op goedkeuring wachten.")
     for job in jobs:
         page = build_page(DATA_DIR, job)
         print(f"\n{job['title']}\n  overzicht: {page}")
@@ -120,9 +125,8 @@ def cmd_review(_a, engine) -> None:  # noqa: ANN001
             ans = input("  Goedkeuren? [j]a / [n]ee / [o]verslaan: ").strip().lower()
             if ans in {"j", "ja"}:
                 transition(engine, job["id"], State.SCHEDULED, actor=HUMAN, note="goedgekeurd via review")
-                out = export_for_upload(DATA_DIR, job)
-                print(f"  ✔ goedgekeurd → klaar om te uploaden:\n    {out}\n    {out.with_suffix('.txt')}")
-                exported = True
+                print("  ✔ goedgekeurd")
+                exported = bool(export_all()) or exported
                 break
             if ans in {"n", "nee"}:
                 note = input("  Reden (helpt de CEO leren): ").strip() or "afgewezen via review"
@@ -131,6 +135,7 @@ def cmd_review(_a, engine) -> None:  # noqa: ANN001
                 break
             if ans in {"o", "overslaan"}:
                 break
+    print(f"\nUploadmap: {UPLOAD_DIR}")
     if exported and hasattr(os, "startfile"):
         os.startfile(UPLOAD_DIR)  # noqa: S606 — map met video's om te uploaden
 
